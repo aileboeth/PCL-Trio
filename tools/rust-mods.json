@@ -4,6 +4,11 @@
     "url": "https://github.com/horizon-rust/horizon/releases/download/launcher@0.2.171/horizon-launcher-windows-x64.zip",
     "sha256": "93640b425aa5e63e0305a7f4548b7d9dafbac128e568197e27eb8fba0a143102"
   },
+  "linux_launcher": {
+    "url": "https://github.com/horizon-rust/horizon/releases/download/launcher@0.2.171/horizon-launcher-linux-x86_64.tar.gz",
+    "sha256": "de84d4352b8a5c9b010caad66dee4ab85193df6e3bda522f2b3e4759620426c9"
+  },
+  "base": "nightly-2026-12-25-0342a42",
   "registry": "https://github.com/horizon-rust/horizon-mods/releases/download",
   "mods": [
     {"id": "litematica", "version": "0.29.2-h4", "file": "litematica-0.29.2-h4.hmod", "sha256": "ba178e97d46ce80464ddbfa5e022e2656a7c0006dac1b7333d83e6cb64fb19b5"},
