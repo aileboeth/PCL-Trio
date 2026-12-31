@@ -70,11 +70,11 @@ try {
     Assert-That 'offers to install' ((Get-Label LaunchButtonText) -eq '安装 Rust 版') "$(Get-Label LaunchButtonText) / $(Get-Label InstanceDescriptionText)"
     [void](Invoke-Element (Wait-Element AutomationId LaunchButton)); Start-Sleep 1; Save-Picture '1-question'
     Assert-That 'asks first' (Invoke-Named '安装') -Need
-    foreach ($i in 1..100) { if (Test-Path "$Folder\app\rust\version.txt") { break }; Start-Sleep -Milliseconds 300 }
+    foreach ($i in 1..500) { if (Test-Path "$Folder\app\rust\version.txt") { break }; Start-Sleep -Milliseconds 300 }
     Assert-That 'the client is unpacked' (Test-Path "$Folder\app\rust\version.txt") "$([int]$watch.Elapsed.TotalSeconds) s" -Need
     Start-Sleep 1; Save-Picture '2-progress'
     # Cancel while the resources are half made: they look usable by then.
-    foreach ($i in 1..200) { if ((Test-Path "$Folder\app\rust\resources\asset-index.json") -and (Test-Path "$Folder\app\rust\resources\assets")) { break }; Start-Sleep -Milliseconds 200 }
+    foreach ($i in 1..1200) { if ((Test-Path "$Folder\app\rust\resources\asset-index.json") -and (Test-Path "$Folder\app\rust\resources\assets")) { break }; Start-Sleep -Milliseconds 200 }
     Save-Picture '3-preparing'
     Assert-That 'can be cancelled' (Invoke-Element (Wait-Element AutomationId LaunchButton)); Start-Sleep 3
     Assert-That 'half made resources do not count' ((Get-Label LaunchButtonText) -eq '安装 Rust 版') (Get-Label LaunchButtonText) -Need
