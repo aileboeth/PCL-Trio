@@ -2462,7 +2462,7 @@
     <sys:String x:Key="Main.Title.TaskManager">任务管理</sys:String>
     <sys:String x:Key="Main.UpdateLog.Empty">欢迎使用呀~</sys:String>
     <sys:String x:Key="Main.UpdateLog.FullChangelog">完整更新日志</sys:String>
-    <sys:String x:Key="Main.UpdateLog.Title">PCL Trio 已更新至 {0} {1}</sys:String>
+    <sys:String x:Key="Main.UpdateLog.Title">PCL Trio 已更新至 {1}</sys:String>
     <sys:String x:Key="Main.UpdateLog.Builtin">## PCL Trio&#xA;&#xA;- **三合一**：Java 版、基岩版、Rust 版共用一个启动器&#xA;- **Rust 版**：在首页一键安装，客户端会自动更新&#xA;- **自动更新**：启动器从 GitHub 仓库获取新版本&#xA;&#xA;完整更新日志见 GitHub 仓库的 Releases 页面。</sys:String>
     <sys:String x:Key="Main.SeVersionNotice.Title">版本说明</sys:String>
     <sys:String x:Key="Main.SeVersionNotice.Confirm">我知道了</sys:String>
@@ -4675,6 +4675,9 @@
     <sys:String x:Key="Symbio.Account.Name">用户名或邮箱</sys:String>
     <sys:String x:Key="Symbio.Account.Current">当前账号</sys:String>
     <sys:String x:Key="Symbio.Account.More">更多账号操作</sys:String>
+    <sys:String x:Key="Symbio.Account.Reverify">重新验证登录</sys:String>
+    <sys:String x:Key="Symbio.Account.Verified">{0} 的登录有效</sys:String>
+    <sys:String x:Key="Symbio.Account.VerifyFailed">验证失败，请检查网络，或移除账号后重新登录</sys:String>
     <sys:String x:Key="Symbio.Account.Remove">移除账号</sys:String>
     <sys:String x:Key="Symbio.Account.RemovePrompt">确定从启动器移除账号「{0}」吗？</sys:String>
     <sys:String x:Key="Symbio.Account.Switch">切换</sys:String>

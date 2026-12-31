@@ -1,10 +1,10 @@
 {
   "name": "PCL Trio",
   "version": {
-    "base": "0.1.0",
+    "base": "0.1.1",
     "upstream": "2.12.1",
     "suffix": "",
-    "code": 558
+    "code": 559
   },
   "licenses": [
     {

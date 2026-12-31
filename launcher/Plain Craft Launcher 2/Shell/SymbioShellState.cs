@@ -33,6 +33,8 @@ public sealed record SymbioShellState
     public string AccountName { get; init; } = string.Empty;
     public string AccountDetail { get; init; } = string.Empty;
     internal string AccountIdentity { get; init; } = string.Empty;
+    /// <summary>一键切换会换到的账号；没有第二个账号时为空，不显示按钮。</summary>
+    internal string NextAccount { get; init; } = string.Empty;
     public ImageSource? AccountAvatar { get; init; }
 
     public bool HasInstance { get; init; }

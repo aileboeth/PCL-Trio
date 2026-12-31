@@ -63,7 +63,11 @@ public static class UpdateManager
                 if (!UpdateVersionComparer.IsNewer(
                         SemVer.Parse(version.VersionName),
                         SemVer.Parse(ModBase.versionBaseName)))
+                {
+                    // 上次是在关闭时更新的，安装包还留着。
+                    if (!isUpdateWaitingRestart) File.Delete(dlTargetPath);
                     return;
+                }
                 if (type == UpdateEnums.UpdateType.PromptOnly)
                 {
                     ModBase.RunInUi(() =>

@@ -57,6 +57,17 @@ TException Reject<TException>(Action action) where TException : Exception
     try { action(); } catch (TException ex) { return ex; }
     throw new Exception("Expected " + typeof(TException).Name);
 }
+Check("Minecraft token: valid until shortly before its own expiry", () =>
+{
+    static string Token(string payload) => "e30." + Convert.ToBase64String(Encoding.UTF8.GetBytes(payload)).TrimEnd('=').Replace('+', '-').Replace('/', '_') + ".x";
+    var now = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
+    string Expiring(double hours) => Token($"{{\"xuid\":\"1\",\"exp\":{now.AddHours(hours).ToUnixTimeSeconds()},\"name\":\"测试?>\"}}");
+    Require(MinecraftToken.ExpiresAt(Expiring(24)) == now.AddHours(24), "Expiry misread.");
+    Require(MinecraftToken.IsFresh(Expiring(24), now) && MinecraftToken.IsFresh(Expiring(12), now), "Fresh token renewed.");
+    Require(!MinecraftToken.IsFresh(Expiring(11.9), now) && !MinecraftToken.IsFresh(Expiring(-1), now), "Old token kept.");
+    foreach (var bad in new[] { null, "", "abc", "a.b", "a..c", "a.!!.c", "a.b.c.d", Token("[]"), Token("{}"), Token("{\"exp\":\"soon\"}") })
+        Require(!MinecraftToken.IsFresh(bad, now), "Unreadable token kept: " + bad);
+});
 var childFile = Environment.ProcessPath!;
 var childPrefix = Path.GetFileNameWithoutExtension(childFile).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
     ? "\"" + typeof(ModBase).Assembly.Location + "\" " : "";

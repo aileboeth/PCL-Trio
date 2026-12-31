@@ -81,7 +81,10 @@ public static class UpdateManager
                 ModBase.WriteFile($"{ModBase.pathTemp}SEUpdateLog.md", version.Changelog);
                 ModBase.Log($"[Update] 远程最新版本: {version.VersionName}, 当前版本: {ModBase.versionBaseName}");
                 if (!(SemVer.Parse(version.VersionName) > SemVer.Parse(ModBase.versionBaseName)))
+                {
+                    if (!isUpdateWaitingRestart) File.Delete(dlTargetPath);
                     return;
+                }
                 if (type == UpdateEnums.UpdateType.PromptOnly)
                 {
                     ModBase.RunInUi(() =>

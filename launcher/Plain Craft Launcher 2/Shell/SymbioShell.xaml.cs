@@ -70,6 +70,7 @@ public partial class SymbioShell : UserControl
     public event EventHandler? SelectInstanceRequested;
     public event EventHandler? InstanceSettingsRequested;
     public event EventHandler? AccountRequested;
+    internal event Action? SwitchAccountRequested;
     public event EventHandler? BackRequested;
     public event EventHandler? MinimizeRequested;
     internal event EventHandler? MaximizeRequested;
@@ -598,6 +599,13 @@ public partial class SymbioShell : UserControl
             AutomationProperties.SetName(AccountChip, $"当前账号：{accountName}");
             AccountChip.ToolTip = "切换账号";
         }
+        if (initial || previous.NextAccount != state.NextAccount || previous.IsLaunching != state.IsLaunching)
+        {
+            SwitchAccountButton.Visibility = state.NextAccount.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            SwitchAccountButton.IsEnabled = !state.IsLaunching;
+            SwitchAccountButton.ToolTip = $"切换到 {state.NextAccount}";
+            AutomationProperties.SetName(SwitchAccountButton, $"切换到 {state.NextAccount}");
+        }
         if (identityChanged)
         {
             if (snap) _accountFlip.Snap(1);
@@ -1008,6 +1016,7 @@ public partial class SymbioShell : UserControl
 
     private void SelectInstanceButton_Click(object sender, RoutedEventArgs e) => SelectInstanceRequested?.Invoke(this, EventArgs.Empty);
     private void InstanceSettingsButton_Click(object sender, RoutedEventArgs e) => InstanceSettingsRequested?.Invoke(this, EventArgs.Empty);
+    private void SwitchAccountButton_Click(object sender, RoutedEventArgs e) => SwitchAccountRequested?.Invoke();
     private void AccountChip_Click(object sender, RoutedEventArgs e) => AccountRequested?.Invoke(this, EventArgs.Empty);
     private void BackButton_Click(object sender, RoutedEventArgs e) => BackRequested?.Invoke(this, EventArgs.Empty);
     private void MinimizeButton_Click(object sender, RoutedEventArgs e) => MinimizeRequested?.Invoke(this, EventArgs.Empty);

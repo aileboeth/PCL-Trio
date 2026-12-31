@@ -106,7 +106,7 @@ public partial class SymbioShell
 
     private void UpdateNavigationLabels()
     {
-        var labels = DockInTitleBar && ActualWidth - TitleIdentity.ActualWidth - AccountChip.ActualWidth -
+        var labels = DockInTitleBar && ActualWidth - TitleIdentity.ActualWidth - AccountTools.ActualWidth -
             CaptionButtonsWidth - 60 >= LabelledNavigationWidth;
         foreach (var button in _dockButtons)
         {
@@ -124,7 +124,7 @@ public partial class SymbioShell
     {
         SizeChanged += (_, _) => UpdateNavigationLabels();
         TitleIdentity.SizeChanged += (_, _) => UpdateNavigationLabels();
-        AccountChip.SizeChanged += (_, _) => UpdateNavigationLabels();
+        AccountTools.SizeChanged += (_, _) => UpdateNavigationLabels();
         DockSurface.SizeChanged += (_, _) => WindowShapeChanged?.Invoke(this, EventArgs.Empty);
         ApplyDockPlacement();
     }

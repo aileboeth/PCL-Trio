@@ -165,6 +165,20 @@ public partial class SymbioAccountPanel
         if (isActive)
         {
             Add(Lang.Text("Launch.Account.ProfileSkin.RefreshSkin"), ProfileSkins.RefreshSelected);
+            if (profile.Type == ModLaunch.McLoginType.Ms)
+                Add(Lang.Text("Symbio.Account.Reverify"), () => ModBase.RunInNewThread(() =>
+                {
+                    try
+                    {
+                        ModLaunch.mcLoginMsLoader.WaitForExit(ModProfile.GetLoginData(), isForceRestart: true);
+                        HintService.Hint(Lang.Text("Symbio.Account.Verified", profile.Username), HintType.Success);
+                    }
+                    catch (Exception ex)
+                    {
+                        ModBase.Log(ex, "[Profile] 重新验证登录失败", ModBase.LogLevel.Debug);
+                        HintService.Hint(Lang.Text("Symbio.Account.VerifyFailed"), HintType.Error);
+                    }
+                }, "Verify Account"));
             if (profile.Type != ModLaunch.McLoginType.Legacy)
             {
                 Add(Lang.Text("Launch.Account.ProfileSkin.EditUsername"), ModProfile.EditProfileId);

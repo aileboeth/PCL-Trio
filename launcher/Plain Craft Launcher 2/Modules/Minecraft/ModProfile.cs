@@ -412,6 +412,44 @@ public static class ModProfile
         return current;
     }
 
+    private static ModLaunch.McLoginMs MicrosoftLogin(McProfile profile) => new()
+    {
+        SourceProfile = profile,
+        OAuthRefreshToken = profile.RefreshToken,
+        UserName = profile.Username,
+        AccessToken = profile.AccessToken,
+        Uuid = profile.Uuid,
+        ProfileJson = profile.RawJson
+    };
+
+    /// <summary>后台续期可能刚换过令牌：同一个账号改用现在的那一对。</summary>
+    internal static ModLaunch.McLoginMs WithLatestCredentials(ModLaunch.McLoginMs input)
+    {
+        lock (ProfileGate)
+        {
+            return ResolveProfile(input.SourceProfile) is { } current ? MicrosoftLogin(current.Copy()) : input;
+        }
+    }
+
+    internal static List<McProfile> MicrosoftProfiles()
+    {
+        lock (ProfileGate)
+        {
+            return profileList.Where(entry => entry.Type == ModLaunch.McLoginType.Ms).Select(entry => entry.Copy()).ToList();
+        }
+    }
+
+    /// <summary>同类账号里排在当前账号后面的一个，用于一键切换；只有一个账号时为 null。</summary>
+    internal static McProfile? NextProfile()
+    {
+        lock (ProfileGate)
+        {
+            if (ResolveProfile(selectedProfile) is not { } current) return null;
+            var same = profileList.Where(entry => entry.Type == current.Type).ToList();
+            return same.Count < 2 ? null : same[(same.IndexOf(current) + 1) % same.Count];
+        }
+    }
+
     internal static ModLaunch.McLoginResult CachedMicrosoftLogin(McProfile? source)
     {
         lock (ProfileGate)
@@ -977,19 +1015,7 @@ public static class ModProfile
 
         if (authType == ModLaunch.McLoginType.Ms)
         {
-            if (ModLaunch.mcLoginMsLoader.State == ModBase.LoadState.Finished)
-                return new ModLaunch.McLoginMs
-                {
-                    SourceProfile = current,
-                    OAuthRefreshToken = current.RefreshToken,
-                    UserName = current.Username,
-                    AccessToken = current.AccessToken,
-                    Uuid = current.Uuid,
-                    ProfileJson = current.RawJson
-                };
-
-            return new ModLaunch.McLoginMs
-                { SourceProfile = current, OAuthRefreshToken = current.RefreshToken, UserName = current.Name };
+            return MicrosoftLogin(current);
         }
 
         return new ModLaunch.McLoginLegacy { UserName = current.Username, Uuid = current.Uuid };

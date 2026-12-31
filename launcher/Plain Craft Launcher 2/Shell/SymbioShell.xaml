@@ -166,8 +166,13 @@
                 </StackPanel>
 
                 <!-- Column 1 holds the navigation when it sits in the title bar (SymbioShell.Dock.cs) -->
-                <Button x:Name="AccountChip" Grid.Column="2" Style="{StaticResource SyAccountButton}"
-                        VerticalAlignment="Center" Margin="0,0,16,0" Click="AccountChip_Click">
+                <StackPanel x:Name="AccountTools" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
+                <Button x:Name="SwitchAccountButton" Style="{StaticResource SyIconButton}" Margin="0,0,2,0" Visibility="Collapsed"
+                        VerticalAlignment="Center" Click="SwitchAccountButton_Click">
+                    <svgIcon:SvgIcon Icon="lucide/arrow-right-left" Width="14" Height="14" IconBrush="{DynamicResource SyTextSecondary}" />
+                </Button>
+                <Button x:Name="AccountChip" Style="{StaticResource SyAccountButton}"
+                        VerticalAlignment="Center" Click="AccountChip_Click">
                     <StackPanel Orientation="Horizontal">
                         <Grid x:Name="AccountFace" Width="24" Height="24" RenderTransformOrigin=".5,.5">
                             <Grid.RenderTransform>
@@ -190,6 +195,7 @@
                                    Foreground="{DynamicResource SyTextSecondary}" />
                     </StackPanel>
                 </Button>
+                </StackPanel>
 
                 <!-- Windows 11 caption buttons: full title-bar height, system Fluent glyphs (E921 minimize, E922/E923 maximize/restore, E8BB close) -->
                 <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Stretch">

@@ -2462,7 +2462,7 @@
     <sys:String x:Key="Main.Title.TaskManager">Task manager</sys:String>
     <sys:String x:Key="Main.UpdateLog.Empty">Welcome!</sys:String>
     <sys:String x:Key="Main.UpdateLog.FullChangelog">Full changelog</sys:String>
-    <sys:String x:Key="Main.UpdateLog.Title">PCL Trio has been updated to {0} {1}</sys:String>
+    <sys:String x:Key="Main.UpdateLog.Title">PCL Trio has been updated to {1}</sys:String>
     <sys:String x:Key="Main.UpdateLog.Builtin">## PCL Trio&#xA;&#xA;- **Three editions**: Java, Bedrock and Rust in one launcher&#xA;- **Rust edition**: installed from the home page and kept up to date&#xA;- **Automatic updates**: new versions come from the GitHub repository&#xA;&#xA;See the Releases page of the repository for the full changelog.</sys:String>
     <sys:String x:Key="Main.SeVersionNotice.Title">About this version</sys:String>
     <sys:String x:Key="Main.SeVersionNotice.Confirm">I understand</sys:String>
@@ -4675,6 +4675,9 @@
     <sys:String x:Key="Symbio.Account.Name">Username or email</sys:String>
     <sys:String x:Key="Symbio.Account.Current">Current account</sys:String>
     <sys:String x:Key="Symbio.Account.More">More account actions</sys:String>
+    <sys:String x:Key="Symbio.Account.Reverify">Verify sign-in</sys:String>
+    <sys:String x:Key="Symbio.Account.Verified">{0} is signed in.</sys:String>
+    <sys:String x:Key="Symbio.Account.VerifyFailed">Could not verify. Check your network, or remove the account and sign in again.</sys:String>
     <sys:String x:Key="Symbio.Account.Remove">Remove account</sys:String>
     <sys:String x:Key="Symbio.Account.RemovePrompt">Remove “{0}” from the launcher?</sys:String>
     <sys:String x:Key="Symbio.Account.Switch">Switch</sys:String>

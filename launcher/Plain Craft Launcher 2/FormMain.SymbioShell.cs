@@ -299,6 +299,8 @@ public partial class FormMain
             PageChange(RustMode ? PageType.RustInstance : IsBedrockShell ? PageType.BedrockInstanceSelect : PageType.InstanceSelect);
         view.InstanceSettingsRequested += (_, _) => OpenShellInstanceSettings();
         view.AccountRequested += (_, _) => ShowAccountPage();
+        view.SwitchAccountRequested += SwitchToNextAccount;
+        ModLaunch.KeepAccountsSignedIn();
 
         HookAccountPanel(accountPanel);
         ModLaunch.mcLaunchLoader.OnStateChangedUi += (_, _, _) => RefreshShell();
@@ -384,6 +386,15 @@ public partial class FormMain
         ModMain.frmBedrockInstanceLeft ??= new BedrockInstanceNavigation();
         ModMain.frmBedrockInstanceLeft.pageID = PageSubType.VersionSetup;
         PageChange(PageType.BedrockInstance, PageSubType.VersionSetup);
+    }
+
+    private void SwitchToNextAccount()
+    {
+        if (ModProfile.NextProfile() is not { } next || !ModProfile.SelectProfile(next)) return;
+        ProfileSkins.LoadSelected();
+        if (shellAccountPageOpen) shellAccountPanel?.RefreshAccounts();
+        HintService.Hint($"已切换到 {next.Username}", HintType.Success);
+        RefreshShell();
     }
 
     private void HookAccountPanel(SymbioAccountPanel accountPanel)
@@ -522,6 +533,7 @@ public partial class FormMain
             AccountDetail = accountDetail,
             AccountAvatar = accountAvatar,
             AccountIdentity = accountIdentity,
+            NextAccount = isBedrock ? "" : ModProfile.NextProfile()?.Username ?? "",
             HasInstance = instance.HasInstance,
             InstanceName = instance.Name,
             InstanceDescription = instance.Description,
@@ -772,7 +784,7 @@ public partial class FormMain
             if (RustLaunchSession.IsLaunching)
                 return (false, "启动 Rust 版", true, true, RustLaunchSession.Stage, RustLaunchSession.Progress);
             var rust = RustLaunchSession.Resolve();
-            return (!RustLaunchSession.IsRunning && !AccountSignIn.IsActive, RustLaunchSession.IsRunning ? "正在运行"
+            return (!RustLaunchSession.IsAccountRunning && !AccountSignIn.IsActive, RustLaunchSession.IsAccountRunning ? "正在运行"
                 : !rust.IsReady && RustLaunchSession.NeedsInstall(RustLaunchSession.Settings, rust) ? "安装 Rust 版" : "启动 Rust 版", false, false, "", null);
         }
         if (isBedrock)

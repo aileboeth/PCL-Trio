@@ -668,7 +668,6 @@ public static class ModLaunch
         new("Loader Login Auth", McLoginServerStart) { reloadTimeout = 1000 * 60 * 10 };
 
     // 主加载函数，返回所有需要的登录信息
-    private static long mcLoginMsRefreshTime; // 上次刷新登录的时间
 
     #region 正版验证
 
@@ -682,9 +681,7 @@ public static class ModLaunch
         data.Progress = 0.05d;
 
         // 已登录且不需要强制重启且登录未过期
-        if (!data.isForceRestarting && !string.IsNullOrEmpty(input.AccessToken) &&
-            mcLoginMsRefreshTime > 0L &&
-            TimeUtils.GetTimeTick() - mcLoginMsRefreshTime < 1000 * 60 * 10)
+        if (!data.isForceRestarting && MinecraftToken.IsFresh(input.AccessToken))
         {
             data.output = new McLoginResult
             {
@@ -696,7 +693,6 @@ public static class ModLaunch
                 ProfileJson = input.ProfileJson
             };
 
-            mcLoginMsRefreshTime = TimeUtils.GetTimeTick();
             ModProfile.ProfileLog("正版验证完成");
             return;
         }
@@ -818,7 +814,6 @@ public static class ModLaunch
         };
 
         SkipLogin:
-        mcLoginMsRefreshTime = TimeUtils.GetTimeTick();
         ModProfile.ProfileLog("正版验证完成");
     }
 

@@ -673,25 +673,91 @@ public static class ModLaunch
         new("Loader Login Auth", McLoginServerStart) { reloadTimeout = 1000 * 60 * 10 };
 
     // 主加载函数，返回所有需要的登录信息
-    private static long mcLoginMsRefreshTime; // 上次刷新登录的时间
+    [ThreadStatic] private static bool silentLogin; // 后台续期：失败时不弹窗
+    private static readonly object msRenewGate = new();
+    private static bool renewLoopStarted;
+
+    /// <summary>
+    ///     启动器打开期间让所有正版账号保持登录：令牌快到期就在后台续期。切换账号时不用等，
+    ///     不常用的账号也不会因为微软 90 天的期限而要重新登录。
+    /// </summary>
+    internal static void KeepAccountsSignedIn()
+    {
+        lock (msRenewGate)
+        {
+            if (renewLoopStarted) return;
+            renewLoopStarted = true;
+        }
+        _ = Task.Run(async () =>
+        {
+            var expired = new HashSet<string>();
+            await Task.Delay(TimeSpan.FromSeconds(8));
+            while (!ModBase.isProgramEnded)
+            {
+                foreach (var profile in ModProfile.MicrosoftProfiles())
+                    if (!MinecraftToken.IsFresh(profile.AccessToken) && !string.IsNullOrEmpty(profile.RefreshToken) && !expired.Contains(profile.Uuid))
+                        if (!Renew(profile)) expired.Add(profile.Uuid);
+                await Task.Delay(TimeSpan.FromMinutes(30));
+            }
+        });
+    }
+
+    /// <summary>返回 false 表示这个账号必须由玩家重新登录，不用再试。</summary>
+    private static bool Renew(ModProfile.McProfile profile)
+    {
+        lock (msRenewGate)
+        {
+            // 正在启动或登录时让它自己续期，两边同时换令牌会互相作废。
+            if (isLaunching || RustLaunchSession.IsLaunching || mcLoginMsLoader.State == ModBase.LoadState.Loading) return true;
+            silentLogin = true;
+            try
+            {
+                var tokens = MsLoginStep1Refresh(profile.RefreshToken);
+                if (tokens[0] == "Relogin")
+                {
+                    HintService.Hint($"账号 {profile.Username} 的登录已失效，请点右上角头像重新登录", HintType.Info);
+                    return false;
+                }
+                var accessToken = MsLoginStep4(MsLoginStep3(MsLoginStep2(tokens[0])));
+                MsLoginStep5(accessToken);
+                var result = MsLoginStep6(accessToken);
+                ModProfile.CommitMicrosoftProfile(new MicrosoftLoginResult
+                {
+                    Uuid = result[0], Name = result[1], AccessToken = accessToken, RefreshToken = tokens[1], RawJson = result[2]
+                }, select: false, expected: profile);
+                ModProfile.ProfileLog($"已在后台续期：{result[1]}");
+            }
+            catch (Exception ex)
+            {
+                // 没有网络等情况，下次再试。
+                ModBase.Log(ex, $"[Profile] 后台续期失败：{profile.Username}", ModBase.LogLevel.Debug);
+            }
+            finally
+            {
+                silentLogin = false;
+            }
+            return true;
+        }
+    }
 
     #region 正版验证
 
     private static void McLoginMsStart(ModLoader.LoaderTask<McLoginMs, McLoginResult> data)
     {
-        var input = data.input;
+        lock (msRenewGate)
+        {
+            // 等后台续期写完，再用最新的令牌。
+        }
+        var input = data.input = ModProfile.WithLatestCredentials(data.input);
         var logUsername = input.UserName;
 
         ModProfile.ProfileLog($"验证方式：正版（{(string.IsNullOrEmpty(logUsername) ? "尚未登录" : logUsername)}）");
         data.Progress = 0.05d;
 
         // 已登录且不需要强制重启且登录未过期
-        if (!data.isForceRestarting && !string.IsNullOrEmpty(input.AccessToken) &&
-            mcLoginMsRefreshTime > 0L &&
-            TimeUtils.GetTimeTick() - mcLoginMsRefreshTime < 1000 * 60 * 10)
+        if (!data.isForceRestarting && MinecraftToken.IsFresh(input.AccessToken))
         {
             data.output = ModProfile.CachedMicrosoftLogin(input.SourceProfile);
-            mcLoginMsRefreshTime = TimeUtils.GetTimeTick();
             ModProfile.ProfileLog("正版验证完成");
             return;
         }
@@ -764,7 +830,6 @@ public static class ModLaunch
             ProfileJson = result[2]
         };
 
-        mcLoginMsRefreshTime = TimeUtils.GetTimeTick();
         ModProfile.ProfileLog("正版验证完成");
         return;
 
@@ -925,6 +990,7 @@ public static class ModLaunch
                 return new[] { "Relogin", "" };
 
             ModProfile.ProfileLog("正版验证 Step 1/6 获取 OAuth Token 失败：" + ex);
+            if (silentLogin) throw;
             var isIgnore = false;
             ModBase.RunInUiWait(() =>
             {
@@ -999,6 +1065,7 @@ public static class ModLaunch
         catch (Exception ex)
         {
             ModProfile.ProfileLog("正版验证 Step 2/6 获取 XBLToken 失败：" + ex);
+            if (silentLogin) throw;
             var isIgnore = false;
             ModBase.RunInUiWait(() =>
             {
@@ -1062,6 +1129,7 @@ public static class ModLaunch
 
             if (!response.IsSuccess)
             {
+                if (silentLogin) throw new HttpRequestException($"XSTS 返回 {(int)response.StatusCode}");
                 // 参考 https://github.com/PrismarineJS/prismarine-auth/blob/master/src/common/Constants.js
                 if (result.Contains("2148916227"))
                 {
@@ -1190,6 +1258,7 @@ public static class ModLaunch
             {
                 // 403/429 已在上面转为 Exception 抛出，此处仅处理网络错误与其他非成功状态码
                 ModProfile.ProfileLog("正版验证 Step 4/6 获取 MC AccessToken 失败：" + ex);
+                if (silentLogin) throw;
                 var isIgnore = false;
                 ModBase.RunInUiWait(() =>
                 {
@@ -1240,6 +1309,7 @@ public static class ModLaunch
             if (!(resultJson.ContainsKey("items") && resultJson["items"].AsArray().Any(x =>
                     x["name"]?.ToString() == "product_minecraft" || x["name"]?.ToString() == "game_minecraft")))
             {
+                if (silentLogin) throw new InvalidOperationException("账号没有 Minecraft");
                 switch (ModMain.MyMsgBox(Lang.Text("Minecraft.Launch.Login.Microsoft.NotPurchased"),
                             Lang.Text("Minecraft.Launch.Login.Failed"), Lang.Text("Minecraft.Launch.Login.Microsoft.PurchaseMinecraft"), Lang.Text("Common.Action.Cancel")))
                 {
@@ -1287,6 +1357,7 @@ public static class ModLaunch
         }
         catch (HttpRequestException ex)
         {
+            if (silentLogin) throw;
             var message = ex.Message;
             if (ex.StatusCode.Equals(HttpStatusCode.TooManyRequests))
             {

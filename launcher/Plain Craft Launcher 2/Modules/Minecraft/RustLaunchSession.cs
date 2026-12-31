@@ -51,7 +51,11 @@ internal static class RustLaunchSession
     internal static event Action? Changed;
 
     internal static bool IsLaunching { get; private set; }
-    internal static bool IsRunning { get; private set; }
+    /// <summary>正在运行的游戏，按账号记录：不同账号可以同时玩，同一个账号不能重复进同一个服务器。</summary>
+    private static readonly HashSet<string> Running = [];
+    internal static bool IsRunning { get { lock (Running) return Running.Count > 0; } }
+    internal static bool IsAccountRunning { get { lock (Running) return Running.Contains(AccountKey); } }
+    private static string AccountKey => ModProfile.selectedProfile?.Uuid ?? "";
     internal static string Stage { get; private set; } = "";
     internal static double? Progress { get; private set; }
 
@@ -196,9 +200,10 @@ internal static class RustLaunchSession
     /// <summary>开始启动，需要时先安装。没有文件又不能自动安装，或玩家想自己选文件时返回 false，由界面打开设置页。</summary>
     internal static bool Launch()
     {
-        if (IsLaunching || IsRunning) return true;
+        if (IsLaunching || IsAccountRunning) return true;
         var installation = Resolve();
-        var install = NeedsInstall(Settings, installation);
+        // 另一个账号的游戏还开着时不能替换客户端文件，等都关了再更新。
+        var install = !IsRunning && NeedsInstall(Settings, installation);
         if (!installation.IsReady)
         {
             if (!install) return false;
@@ -243,11 +248,10 @@ internal static class RustLaunchSession
         {
             if (install && !InstallPackage(source, launch) || !launch)
             {
-                if (ReferenceEquals(cancellation, source)) cancellation = null;
-                EndStage();
+                Release(source);
                 return;
             }
-            Run(Resolve(), Settings, online, source);
+            Run(Resolve(), Settings, source);
         }, "Rust Launch");
     }
 
@@ -286,10 +290,14 @@ internal static class RustLaunchSession
         if (ModLaunch.mcLoginMsLoader.State == ModBase.LoadState.Loading) ModLaunch.mcLoginMsLoader.Abort();
     }
 
-    private static void Run(RustInstallation installation, RustSettings current, bool online, CancellationTokenSource source)
+    private static void Run(RustInstallation installation, RustSettings current, CancellationTokenSource source)
     {
         var token = source.Token;
         Process? process = null;
+        // 安装可能花了几分钟，以现在选中的账号为准。
+        var online = IsOnline;
+        var account = AccountKey;
+        var added = false;
         try
         {
             string? session = null;
@@ -334,10 +342,10 @@ internal static class RustLaunchSession
                 return;
             }
 
-            IsRunning = true;
+            lock (Running) added = Running.Add(account);
             HomePlayHistory.Track(process, HistoryPrefix + InstanceName, false);
             HintService.Hint(online ? "Rust 版已启动" : "Rust 版已启动（仅单人，不能联机）", HintType.Success);
-            EndStage();
+            Release(source);
             process.WaitForExit();
             ReportExit(process.ExitCode, installation, started);
         }
@@ -352,11 +360,20 @@ internal static class RustLaunchSession
         }
         finally
         {
-            IsRunning = false;
+            if (added)
+                lock (Running) Running.Remove(account);
             process?.Dispose();
-            if (ReferenceEquals(cancellation, source)) cancellation = null;
-            EndStage();
+            Release(source);
+            Notify();
         }
+    }
+
+    /// <summary>结束启动进度。这时可能已经在启动另一个账号的游戏，不能动它的进度。</summary>
+    private static void Release(CancellationTokenSource source)
+    {
+        if (!ReferenceEquals(cancellation, source)) return;
+        cancellation = null;
+        EndStage();
     }
 
     private static void ReportExit(int code, RustInstallation installation, DateTime started)
