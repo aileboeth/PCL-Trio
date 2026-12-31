@@ -1,0 +1,16 @@
+{
+  "minecraft": "26.4.1",
+  "launcher": {
+    "url": "https://github.com/horizon-rust/horizon/releases/download/launcher@0.2.171/horizon-launcher-windows-x64.zip",
+    "sha256": "93640b425aa5e63e0305a7f4548b7d9dafbac128e568197e27eb8fba0a143102"
+  },
+  "registry": "https://github.com/horizon-rust/horizon-mods/releases/download",
+  "mods": [
+    {"id": "litematica", "version": "0.29.2-h4", "file": "litematica-0.29.2-h4.hmod", "sha256": "ba178e97d46ce80464ddbfa5e022e2656a7c0006dac1b7333d83e6cb64fb19b5"},
+    {"id": "litematica_printer", "version": "7.2.3-h2", "file": "litematica_printer-7.2.3-h2.hmod", "sha256": "10911dad46a7c9af5e576523929978b39b5f6a5d75feee6f2150a706635eb10b"},
+    {"id": "minihud", "version": "0.41.3-h3", "file": "minihud-0.41.3-h3.hmod", "sha256": "cab0ba056cb0283c8100fbd004301ff4b219190e6bec236ab1f2f038e9702c5c"},
+    {"id": "inventoryprofilesnext", "version": "2.3.8-h2", "file": "inventoryprofilesnext-2.3.8-h2.hmod", "sha256": "965ec18f0d45c700edfb9a460e09cf9cb9d652fd0c7a7d2bd0d56d336452df49"},
+    {"id": "tweakeroo_port", "version": "0.30.2-h3", "file": "tweakeroo_port-0.30.2-h3.hmod", "sha256": "7b50aa015cf2405dbd51a9033e21a9b07f76155a49265a0da0b4d120c73e4a11"},
+    {"id": "minimap_worldmap_waypoints_reworked", "version": "0.9.2", "file": "minimap_worldmap_waypoints_reworked-0.9.2.hmod", "sha256": "3532bc541b2ada153c4cf9120f89055ac3235d9d83ef44bbe475e58184ac3139"}
+  ]
+}
