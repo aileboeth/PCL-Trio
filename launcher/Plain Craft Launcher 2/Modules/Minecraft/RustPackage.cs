@@ -16,9 +16,9 @@ namespace PCL;
 internal static class RustPackage
 {
     // 发布新的客户端时一起改这三项（tools/pack-rust.ps1 会打印出来）。
-    internal const string Version = "26.3-1";
-    private const string Sha256 = "5a69f53f54daf08845d53c939538eadd9faf356530082b7c2f82207a8fe6dafd";
-    internal const long Size = 76389030;
+    internal const string Version = "26.3-2";
+    private const string Sha256 = "a19f1659e7b621fd272355da771a64866cb1a26ffba6028c3b77b799c98582fa";
+    internal const long Size = 77785106;
 
     private const string Url = "https://github.com/" + UpdateManager.GitHubOwner + "/" + UpdateManager.GitHubRepo +
                                "/releases/download/rust-" + Version + "/PCL-Trio-Rust-" + Version + ".zip";

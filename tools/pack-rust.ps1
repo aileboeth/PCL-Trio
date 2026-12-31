@@ -34,7 +34,7 @@ please don't report problems with it there.
 
 Licence: LGPL-3.0-or-later, see LICENSE and LICENSES. Third-party parts: THIRD_PARTY_NOTICES.md.
 Source: Horizon at commit $commit
-        plus patches/0001, 0002 and 0003 from https://github.com/aileboeth/PCL-Trio (tag rust-$Version)
+        plus patches/0001 to 0004 from https://github.com/aileboeth/PCL-Trio (tag rust-$Version)
 "@
 [IO.File]::WriteAllText("$stage\SOURCE.txt", $notes.Replace("`r`n", "`n"), (New-Object Text.UTF8Encoding($false)))
 

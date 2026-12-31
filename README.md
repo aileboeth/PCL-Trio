@@ -40,7 +40,7 @@
 | 文件夹 | 内容 |
 | --- | --- |
 | `launcher/` | 启动器源码。第一个提交是原样的 PCL Symbio Edition 2.18.2-hotfix.2，之后都是 PCL Trio 的改动 |
-| `patches/` | 对 Horizon（提交 `c666da0ce8ba97d5542e9d321d40f9df10455e29`）的修改：并行刷怪、假人 `/player`、快速红石等规则 |
+| `patches/` | 对 Horizon（提交 `c666da0ce8ba97d5542e9d321d40f9df10455e29`）的修改：并行刷怪、假人 `/player`、快速红石等规则、显存不足时不再崩溃 |
 | `mods/` | Rust 版服务器用的规则模组（WASM，一份文件各种 CPU 通用） |
 | `docs/` | [启动器用法](docs/启动器用法.md)、[假人用法](docs/假人用法.md)、[规则模组用法](docs/规则模组用法.md) |
 | `tools/` | 编译、测试、打包脚本 |
@@ -54,7 +54,7 @@ powershell -ExecutionPolicy Bypass -File tools\build-launcher.ps1    # app\PCL T
 powershell -ExecutionPolicy Bypass -File tools\build-installer.ps1   # run\release\，需要 NSIS
 ```
 
-Rust 版：把 Horizon 的上述提交取到 `horizon\`，依次应用 `patches\` 里的三个补丁，然后运行 `tools\build-client.ps1`。
+Rust 版：把 Horizon 的上述提交取到 `horizon\`，依次应用 `patches\` 里的补丁，然后运行 `tools\build-client.ps1`。
 
 ## 许可证
 
