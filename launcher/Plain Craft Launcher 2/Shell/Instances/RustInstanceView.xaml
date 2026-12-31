@@ -13,7 +13,10 @@
                 <Button Style="{StaticResource SyButton}" Margin="0,0,8,8" Click="OpenCrashReports" Content="崩溃报告" />
             </WrapPanel>
 
-            <TextBlock Style="{StaticResource SySectionHeader}" Margin="1,0,0,8" Text="启动" />
+            <TextBlock Style="{StaticResource SySectionHeader}" Margin="1,0,0,8" Text="版本" />
+            <StackPanel x:Name="PanVersions" />
+
+            <TextBlock Style="{StaticResource SySectionHeader}" Margin="1,16,0,8" Text="启动" />
             <local:SettingsCard Icon="lucide/user" Header="仅单人"
                                 Description="不使用正版账号，只能玩单人世界。没有选中正版账号时会自动这样启动。">
                 <local:SymbioCheck Style="{StaticResource SyToggleSwitch}" x:Name="CheckSinglePlayer" Change="SettingChanged" />
@@ -34,9 +37,6 @@
             </local:SettingsCard>
 
             <TextBlock Style="{StaticResource SySectionHeader}" Margin="1,16,0,8" Text="文件位置" />
-            <local:SettingsCard x:Name="CardPackage" Icon="lucide/download" Header="安装">
-                <Button x:Name="BtnInstall" Style="{StaticResource SyButton}" Click="InstallClick" />
-            </local:SettingsCard>
             <local:SettingsCard x:Name="CardClient" Icon="lucide/hammer" Header="客户端程序">
                 <StackPanel Orientation="Horizontal">
                     <Button x:Name="ResetClient" Style="{StaticResource SySubtleButton}" Margin="0,0,8,0" Click="ResetClientClick" Content="自动查找" />

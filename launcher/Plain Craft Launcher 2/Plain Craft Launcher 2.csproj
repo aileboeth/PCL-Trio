@@ -122,6 +122,7 @@
         <Resource Include="Images\**" Exclude="Images\Crash\Banner-zh.png;Images\Crash\Banner-en.png" />
         <Resource Include="Resources\**" />
         <EmbeddedResource Include="metadata.json" />
+        <EmbeddedResource Include="rust-versions.json" LogicalName="rust-versions.json" />
     </ItemGroup>
     <ItemGroup>
         <Content Include="LICENCE" />

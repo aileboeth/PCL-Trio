@@ -100,7 +100,11 @@ public partial class FormMain
 
     private void LaunchRecent(HomePlayHistory history)
     {
-        if (history.Instance.StartsWith(RustLaunchSession.HistoryPrefix, StringComparison.Ordinal)) SwitchToRust();
+        if (history.Instance.StartsWith(RustLaunchSession.HistoryPrefix, StringComparison.Ordinal))
+        {
+            SwitchToRust();
+            RustLaunchSession.SelectFromHistory(history.Instance);
+        }
         else if (history.Bedrock)
         {
             SwitchEdition(true);

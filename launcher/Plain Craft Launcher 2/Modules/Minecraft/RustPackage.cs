@@ -13,31 +13,29 @@ namespace PCL;
 ///     安装 Rust 版：从自己的 GitHub Release 下载客户端，再用玩家自己的 Minecraft 文件生成资源
 ///     （步骤见 horizon/docs/api/launch-guide.md）。安装包和仓库里都没有 Mojang 的文件，缺少的由玩家从 Mojang 下载。
 /// </summary>
-internal static class RustPackage
+internal sealed class RustPackage(RustVersion version)
 {
-    // 发布新的客户端时一起改这三项（tools/pack-rust.ps1 会打印出来）。
-    internal const string Version = "26.3-2";
-    private const string Sha256 = "a19f1659e7b621fd272355da771a64866cb1a26ffba6028c3b77b799c98582fa";
-    internal const long Size = 77785106;
+    private const string VersionsFolder = "versions";
 
-    private const string Url = "https://github.com/" + UpdateManager.GitHubOwner + "/" + UpdateManager.GitHubRepo +
-                               "/releases/download/rust-" + Version + "/PCL-Trio-Rust-" + Version + ".zip";
-    // 26.3 的版本清单，文件名里就是它的 SHA1；其他文件的地址和校验值都来自这个清单。
-    private const string ManifestSha1 = "11f1aefe473eefba0af62e3286c33b692807b2eb";
-    private const string ManifestUrl = "https://piston-meta.mojang.com/v1/packages/" + ManifestSha1 + "/26.3.json";
-    private const int JavaMajor = 25;
+    internal RustVersion Version => version;
 
-    internal static string Folder => Path.Combine(Basics.ExecutableDirectory, "rust");
-    private static string Client => Path.Combine(Folder, "horizon-client.exe");
-    private static string Preparer => Path.Combine(Folder, "horizon-prepare.exe");
-    private static string Resources => Path.Combine(Folder, "resources");
-    private static string Files => Path.Combine(Folder, ".files");
-    private static string VersionFile => Path.Combine(Folder, "version.txt");
+    // 第一个版本留在原来的位置，其他版本各有一个文件夹。
+    internal string Folder => FolderOf(Basics.ExecutableDirectory, version.Id);
+    private string Client => Path.Combine(Folder, RustLaunchSession.ClientName);
+    private string Preparer => Path.Combine(Folder, "horizon-prepare.exe");
+    private string Resources => Path.Combine(Folder, "resources");
+    private string Files => Path.Combine(Folder, ".files");
+    private string VersionFile => Path.Combine(Folder, "version.txt");
+    // 安装包里有哪些文件，更新时用来删掉新版本里没有的。
+    private string ContentsFile => Path.Combine(Folder, "contents.txt");
     // 全部生成成功后才有这个文件：中途取消会留下看起来正常、其实不完整的资源。
-    private static string ResourcesMark => Path.Combine(Folder, "resources-complete.txt");
+    private string ResourcesMark => Path.Combine(Folder, "resources-complete.txt");
+
+    internal static string FolderOf(string launcherDirectory, string id) => id == RustCatalog.First
+        ? Path.Combine(launcherDirectory, "rust") : Path.Combine(launcherDirectory, "rust", VersionsFolder, id);
 
     /// <summary>已安装的组件版本，没有安装时为 null。</summary>
-    internal static string? InstalledVersion
+    internal string? InstalledVersion
     {
         get
         {
@@ -53,37 +51,53 @@ internal static class RustPackage
     }
 
     /// <summary>正在使用的是不是这里安装的客户端（而不是玩家自己选的）。</summary>
-    internal static bool IsManaged(string? client) =>
+    internal bool IsManaged(string? client) =>
         client is not null && string.Equals(Path.GetFullPath(client), Client, StringComparison.OrdinalIgnoreCase);
 
-    internal static bool HasCompleteResources => File.Exists(ResourcesMark);
+    internal bool HasCompleteResources => File.Exists(ResourcesMark);
 
-    internal static bool IsOutdated(string? client) => IsManaged(client) && InstalledVersion != Version;
+    internal bool IsOutdated(string? client) => IsManaged(client) && InstalledVersion != version.Build;
+
+    /// <summary>安装在这里的内容；世界、设置和模组在游戏文件夹里，不会动。</summary>
+    internal void Uninstall()
+    {
+        // 版本号最先删：删到一半时会当作没有安装。
+        File.Delete(VersionFile);
+        File.Delete(ResourcesMark);
+        if (version.Id != RustCatalog.First)
+        {
+            Directory.Delete(Folder, true);
+            return;
+        }
+        foreach (var file in Directory.EnumerateFiles(Folder)) File.Delete(file);
+        foreach (var directory in Directory.EnumerateDirectories(Folder))
+            if (Path.GetFileName(directory) != VersionsFolder) Directory.Delete(directory, true);
+    }
 
     /// <summary>
     ///     安装或更新客户端；资源不完整时重新生成。已经完整的部分会跳过。
     /// </summary>
     /// <param name="withResources">玩家自己选了资源文件夹时为 false，只装客户端。</param>
-    internal static void Install(bool withResources, Action<string, double> report, CancellationToken token)
+    internal void Install(bool withResources, Action<string, double> report, CancellationToken token)
     {
         Directory.CreateDirectory(Folder);
-        if (InstalledVersion != Version) InstallClient(report, token);
+        if (InstalledVersion != version.Build) InstallClient(report, token);
         if (!withResources) return;
         report("正在检查游戏资源", .15);
         if (Directory.Exists(Resources) && Run(["--check", "--root", Folder, "--output", Resources], null, token) == 0)
         {
-            File.WriteAllText(ResourcesMark, Version);
+            File.WriteAllText(ResourcesMark, version.Build);
             return;
         }
         File.Delete(ResourcesMark);
         Prepare(report, token);
-        File.WriteAllText(ResourcesMark, Version);
+        File.WriteAllText(ResourcesMark, version.Build);
     }
 
-    private static void InstallClient(Action<string, double> report, CancellationToken token)
+    private void InstallClient(Action<string, double> report, CancellationToken token)
     {
-        var archive = Path.Combine(Paths.Temp, $"PCL-Trio-Rust-{Version}.zip");
-        Download([new DownloadFile([Url], archive, new ModBase.FileChecker(hash: Sha256))],
+        var archive = Path.Combine(Paths.Temp, $"PCL-Trio-Rust-{version.Build}.zip");
+        Download([new DownloadFile([version.Url], archive, new ModBase.FileChecker(hash: version.Sha256))],
             "正在下载 Rust 版客户端", 0, .13, report, token);
 
         report("正在解压客户端", .13);
@@ -93,14 +107,24 @@ internal static class RustPackage
         token.ThrowIfCancellationRequested();
         // 版本号最后写：中途断电或被关闭时，下次会当作没有装好而重新安装。
         File.Delete(VersionFile);
-        foreach (var source in Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories))
+        var contents = Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories)
+            .Select(source => Path.GetRelativePath(staging, source)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (File.Exists(ContentsFile))
+            foreach (var old in File.ReadAllLines(ContentsFile).Where(old => old.Length > 0 && !contents.Contains(old)))
+            {
+                // 列表是自己写的，但仍然只删这个文件夹里面的。
+                var target = Path.GetFullPath(Path.Combine(Folder, old));
+                if (target.StartsWith(Folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) File.Delete(target);
+            }
+        foreach (var file in contents)
         {
-            var target = Path.Combine(Folder, Path.GetRelativePath(staging, source));
+            var target = Path.Combine(Folder, file);
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Move(source, target, true);
+            File.Move(Path.Combine(staging, file), target, true);
         }
         Directory.Delete(staging, true);
-        File.WriteAllText(VersionFile, Version);
+        File.WriteAllLines(ContentsFile, contents.Order());
+        File.WriteAllText(VersionFile, version.Build);
         File.Delete(archive);
     }
 
@@ -121,7 +145,7 @@ internal static class RustPackage
         token.ThrowIfCancellationRequested();
     }
 
-    private static void Prepare(Action<string, double> report, CancellationToken token)
+    private void Prepare(Action<string, double> report, CancellationToken token)
     {
         if (!SkipOwnerCheck) CheckOwner(report, token);
 
@@ -129,9 +153,9 @@ internal static class RustPackage
         var game = string.IsNullOrWhiteSpace(ModFolder.mcFolderSelected) ? Files : ModFolder.mcFolderSelected;
         var libraries = Path.Combine(game, "libraries");
         var assets = Path.Combine(game, "assets");
-        var manifestPath = Path.Combine(Files, "26.3.json");
-        Download([new DownloadFile(ModDownload.DlSourceLauncherOrMetaGet(ManifestUrl), manifestPath,
-            new ModBase.FileChecker(hash: ManifestSha1))], "正在读取版本信息", .15, .16, report, token);
+        var manifestPath = Path.Combine(Files, version.Id + ".json");
+        Download([new DownloadFile(ModDownload.DlSourceLauncherOrMetaGet(version.ManifestUrl), manifestPath,
+            new ModBase.FileChecker(hash: version.Manifest))], "正在读取版本信息", .15, .16, report, token);
         using var manifest = JsonDocument.Parse(File.ReadAllBytes(manifestPath));
         var root = manifest.RootElement;
 
@@ -224,8 +248,8 @@ internal static class RustPackage
         return allowed;
     }
 
-    /// <summary>任何一个 26.3 实例里没有改过的客户端 jar 都可以用，找不到就下载到临时文件夹。</summary>
-    private static string FindClientJar(string game, JsonElement entry, CancellationToken token)
+    /// <summary>任何一个相同版本的实例里没有改过的客户端 jar 都可以用，找不到就下载到临时文件夹。</summary>
+    private string FindClientJar(string game, JsonElement entry, CancellationToken token)
     {
         var versions = Path.Combine(game, "versions");
         if (Directory.Exists(versions))
@@ -238,21 +262,21 @@ internal static class RustPackage
         return Path.Combine(Files, "client.jar");
     }
 
-    private static string FindJava(Action<string, double> report, CancellationToken token)
+    private string FindJava(Action<string, double> report, CancellationToken token)
     {
         lock (ModJava.javaLock)
         {
             var java = Select();
             if (java is null)
             {
-                Wait(ModJava.GetJavaDownloadLoader(JavaMajor), JavaMajor, "正在下载 Java " + JavaMajor, .17, .25, report, token);
-                java = Select() ?? throw new InvalidOperationException($"没有找到 Java {JavaMajor}，请在设置的 Java 页面里安装后重试");
+                Wait(ModJava.GetJavaDownloadLoader(version.Java), version.Java, "正在下载 Java " + version.Java, .17, .25, report, token);
+                java = Select() ?? throw new InvalidOperationException($"没有找到 Java {version.Java}，请在设置的 Java 页面里安装后重试");
             }
             // JavaFolder 是 java.exe 所在的 bin 文件夹。
             return Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(java.Installation.JavaFolder))!;
         }
 
-        PCL.Core.Minecraft.JavaEntry? Select() => ModJava.JavaSelect("已取消", new Version(JavaMajor, 0), new Version(JavaMajor, 999));
+        PCL.Core.Minecraft.JavaEntry? Select() => ModJava.JavaSelect("已取消", new Version(version.Java, 0), new Version(version.Java, 999));
     }
 
     private static void Download(List<DownloadFile> files, string stage, double from, double to,
@@ -300,7 +324,7 @@ internal static class RustPackage
         return null;
     }
 
-    private static int Run(string[] arguments, Action<string>? output, CancellationToken token)
+    private int Run(string[] arguments, Action<string>? output, CancellationToken token)
     {
         var info = new ProcessStartInfo(Preparer)
         {

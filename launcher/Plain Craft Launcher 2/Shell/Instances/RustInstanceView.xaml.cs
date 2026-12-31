@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using PCL.Core.App;
 using PCL.Core.UI;
@@ -20,12 +21,13 @@ public partial class RustInstanceView : IRefreshable
         {
             Scroll.ScrollToHome();
             Refresh();
-            RustLaunchSession.Changed += ShowPackage;
+            RustLaunchSession.Changed += ShowVersions;
+            RustCatalog.Refresh(ShowVersions);
         };
         // 直接点返回或 Dock 时文本框可能还没失去焦点。
         Unloaded += (_, _) =>
         {
-            RustLaunchSession.Changed -= ShowPackage;
+            RustLaunchSession.Changed -= ShowVersions;
             SaveText();
         };
     }
@@ -42,9 +44,9 @@ public partial class RustInstanceView : IRefreshable
         TextHeight.Text = settings.Height.ToString();
         refreshing = false;
 
-        ShowPackage();
+        ShowVersions();
         ShowClient(found.Client);
-        CardResources.Description = found.Resources ?? "还没有。安装时会用你自己的 26.3 游戏文件生成，也可以选择已经生成好的文件夹。";
+        CardResources.Description = found.Resources ?? "还没有。安装时会用你自己的 Minecraft 文件生成，也可以选择已经生成好的文件夹。";
         CardGameDir.Description = found.GameDir;
         ResetClient.Visibility = Shown(settings.Client);
         ResetResources.Visibility = Shown(settings.Resources);
@@ -52,32 +54,97 @@ public partial class RustInstanceView : IRefreshable
     }
 
     private bool wasBusy;
+    private string shown = "";
 
-    private void ShowPackage()
+    /// <summary>每个版本一张卡片。内容没变时不重建，安装进度只改正在安装的那一张。</summary>
+    private void ShowVersions()
     {
         var busy = RustLaunchSession.IsLaunching;
-        var installed = RustPackage.InstalledVersion;
-        CardPackage.Description = busy ? $"{RustLaunchSession.Stage}（{RustLaunchSession.Progress ?? 0:P0}）"
-            : installed is null ? "没有安装。下载客户端，并用你自己的 Minecraft 文件生成游戏资源。"
-            : installed == RustPackage.Version ? $"已安装 {installed}" : $"已安装 {installed}，下次启动时更新到 {RustPackage.Version}";
-        BtnInstall.Content = busy ? "取消" : installed is null ? "安装" : "检查并修复";
-        BtnInstall.IsEnabled = !RustLaunchSession.IsRunning;
+        var selected = RustLaunchSession.Settings.Version;
+        var packages = RustCatalog.Versions.Select(version => new RustPackage(version)).ToList();
+        var state = $"{busy} {selected} {RustLaunchSession.IsRunning} " + string.Join(" ", packages.Select(package => $"{package.Version.Build}={package.InstalledVersion}"));
+        if (state != shown)
+        {
+            shown = state;
+            PanVersions.Children.Clear();
+            foreach (var package in packages) PanVersions.Children.Add(CreateCard(package, package.Version.Id == selected, busy));
+        }
+        if (busy && PanVersions.Children.OfType<SettingsCard>().FirstOrDefault(card => (string)card.Tag == selected) is { } current)
+            current.Description = $"{RustLaunchSession.Stage}（{RustLaunchSession.Progress ?? 0:P0}）";
         if (wasBusy == busy) return;
         wasBusy = busy;
         if (!busy) Refresh(); // 刚装好，文件位置已经变了
     }
 
-    private void InstallClick(object sender, RoutedEventArgs e)
+    private SettingsCard CreateCard(RustPackage package, bool selected, bool busy)
     {
-        if (RustLaunchSession.IsLaunching) RustLaunchSession.Cancel();
-        else RustLaunchSession.Install();
+        var version = package.Version;
+        var installed = package.InstalledVersion;
+        var status = installed is null ? $"没有安装 · 下载 {version.Size / 1048576.0:N0} MB"
+            : installed == version.Build ? $"已安装 {installed}" : $"已安装 {installed}，下次启动时更新到 {version.Build}";
+        var actions = new StackPanel { Orientation = Orientation.Horizontal };
+        // 安装、修复和删除都会动文件，游戏开着时不行；切换随时可以。
+        void Add(string text, string style, Action click, bool files)
+        {
+            var button = new Button { Content = text, Margin = new Thickness(actions.Children.Count == 0 ? 0 : 8, 0, 0, 0), IsEnabled = !files || !RustLaunchSession.IsRunning };
+            button.SetResourceReference(StyleProperty, style);
+            System.Windows.Automation.AutomationProperties.SetAutomationId(button, $"Rust{version.Id}{text}");
+            button.Click += (_, _) => click();
+            actions.Children.Add(button);
+        }
+        if (busy)
+        {
+            if (selected) Add("取消", "SyButton", RustLaunchSession.Cancel, false);
+        }
+        else
+        {
+            if (installed is not null) Add("删除", "SySubtleButton", () => Uninstall(package), true);
+            if (installed is not null && selected) Add("检查并修复", "SyButton", () => RustLaunchSession.Install(version.Id), true);
+            if (installed is null)
+                Add("安装", "SyAccentButton", () =>
+                {
+                    SaveText();
+                    RustLaunchSession.Install(version.Id);
+                    Refresh();
+                }, true);
+            else if (!selected) Add("使用", "SyAccentButton", () => Choose(version.Id), false);
+        }
+        return new SettingsCard
+        {
+            Tag = version.Id, Icon = selected ? "lucide/circle-check" : "lucide/box",
+            Header = $"Minecraft {version.Id}" + (!selected ? "" : installed is null ? "（已选择）" : "（正在使用）"),
+            Description = version.Description.Length > 0 ? $"{status}\n{version.Description}" : status, Action = actions
+        };
+    }
+
+    private void Choose(string id)
+    {
+        if (RustLaunchSession.Settings.Version == id) return;
+        SaveText();
+        RustLaunchSession.Select(id);
+        Refresh();
+    }
+
+    private void Uninstall(RustPackage package)
+    {
+        if (ModMain.MyMsgBox($"将删除 Minecraft {package.Version.Id} 的 Rust 版客户端和游戏资源，约 1 GB。\n世界、设置和模组在游戏文件夹里，不会删除。",
+                "删除 Rust 版", "删除", "取消", isWarn: true) != 1) return;
+        try
+        {
+            package.Uninstall();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ModBase.Log(ex, "没有全部删除", ModBase.LogLevel.Hint);
+        }
+        Refresh();
     }
 
     private static Visibility Shown(string path) => path.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     private async void ShowClient(string? client)
     {
-        CardClient.Description = client is null ? "还没有。点上面的“安装”下载，也可以手动选择 horizon-client.exe。"
+        CardClient.Description = client is null ? "还没有。在上面的版本列表里安装，也可以手动选择 horizon-client.exe。"
             : versionOf == client && version is not null ? $"{version}\n{client}" : client;
         if (client is null || versionOf == client) return;
         versionOf = client;

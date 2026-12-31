@@ -1,0 +1,25 @@
+{
+  "revision": 2,
+  "versions": [
+    {
+      "id": "26.4.1",
+      "build": "26.4.1-1",
+      "sha256": "3a2154851ce7c57fa48acae09a2f30e3c622ad045ac9b85fa7be523fe0808da9",
+      "size": 142274335,
+      "manifest": "2e78ccd27d8b41f8450ba452a9d47689ee544578",
+      "java": 25,
+      "launcher": 560,
+      "description": "包含投影、投影打印机、MiniHUD、Tweakeroo、一键整理和小地图，也能进 26.3 的服务器"
+    },
+    {
+      "id": "26.3",
+      "build": "26.3-2",
+      "sha256": "a19f1659e7b621fd272355da771a64866cb1a26ffba6028c3b77b799c98582fa",
+      "size": 77785106,
+      "manifest": "11f1aefe473eefba0af62e3286c33b692807b2eb",
+      "java": 25,
+      "launcher": 560,
+      "description": "包含假人和生电规则"
+    }
+  ]
+}

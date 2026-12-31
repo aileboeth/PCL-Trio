@@ -58,7 +58,10 @@ $utf8 = New-Object Text.UTF8Encoding($false)
 if ($Assets) { foreach ($n in 'assets', 'libraries') { robocopy "$Assets\$n" "$Folder\app\.minecraft\$n" /E /MT:16 /NFL /NDL /NJH /NJS /NP | Out-Null } }
 if ($Package) { Copy-Item -LiteralPath $Package "$Folder\temp" }
 # Damage the copy: files that are gone and one with wrong contents of the right size.
-$objects = @(Get-ChildItem "$Folder\app\.minecraft\assets\objects" -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 400)
+# Only files 26.3 uses: the copied folder may hold other versions' files, which nobody repairs.
+$index = "$Folder\app\.minecraft\assets\indexes\34.json"; $needed = New-Object 'Collections.Generic.HashSet[string]'
+if (Test-Path $index) { (Get-Content $index -Raw -Encoding UTF8 | ConvertFrom-Json).objects.PSObject.Properties | ForEach-Object { [void]$needed.Add($_.Value.hash) } }
+$objects = @(Get-ChildItem "$Folder\app\.minecraft\assets\objects" -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $needed.Contains($_.Name) } | Select-Object -First 400)
 if ($objects.Count -eq 400) { $objects[0..39] | Remove-Item; $bytes = New-Object byte[] $objects[300].Length; [IO.File]::WriteAllBytes($objects[300].FullName, $bytes) }
 
 $env:PCL_PATH_SHARED = "$Folder\shared"; $env:PCL_PATH_LOCAL = "$Folder\local"; $env:PCL_PATH_TEMP = "$Folder\temp"

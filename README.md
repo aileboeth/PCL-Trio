@@ -29,6 +29,15 @@
 
 安装包和仓库里都**不包含** Minecraft 的代码、贴图或声音。
 
+可以装多个版本，每个版本的存档和模组分开放，按键和画面设置会自动带过去：
+
+| 版本 | 内容 |
+| --- | --- |
+| 26.3 | 自己修改的 Horizon，包含假人和生电规则 |
+| 26.4.1 | 官方 Horizon，编入投影（Litematica）、投影打印机、MiniHUD、Tweakeroo、Inventory Profiles Next 和小地图；也能进 26.3 的服务器 |
+
+26.4.1 由 GitHub Actions 编译（`.github/workflows/rust-mods.yml`），模组版本在 `tools/rust-mods.json`；各模组的源码和许可证在安装包的 `horizon-native-mods` 里。
+
 ## 限制
 
 - 基岩版只能启动系统里已经装好的版本。
