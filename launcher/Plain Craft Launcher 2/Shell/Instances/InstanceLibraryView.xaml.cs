@@ -347,8 +347,8 @@ public partial class InstanceLibraryView : IRefreshable
         newItem.Tags = tags;
         try
         {
-            if (mcInstance.Logo.EndsWith(@"PCL\Logo.png"))
-                newItem.Logo = mcInstance.PathInstance + @"PCL\Logo.png"; // 修复老版本中，存储的自定义 Logo 使用完整路径，导致移动后无法加载的 Bug
+            if (mcInstance.Logo.EndsWith(@"PCLTrio\Logo.png"))
+                newItem.Logo = mcInstance.PathInstance + @"PCLTrio\Logo.png"; // 修复老版本中，存储的自定义 Logo 使用完整路径，导致移动后无法加载的 Bug
             else
                 newItem.Logo = mcInstance.Logo;
         }

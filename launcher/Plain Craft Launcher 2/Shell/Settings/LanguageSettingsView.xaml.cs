@@ -48,5 +48,5 @@ public partial class LanguageSettingsView
     }
 
     private void OpenTranslations(object sender, RoutedEventArgs e) =>
-        ModBase.OpenWebsite("https://github.com/Hydrogen-Peroxide/PCL-Symbio-Edition/pulls");
+        ModBase.OpenWebsite("https://github.com/aileboeth/PCL-Trio/pulls");
 }

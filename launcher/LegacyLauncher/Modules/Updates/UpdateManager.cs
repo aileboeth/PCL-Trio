@@ -12,53 +12,13 @@ public static class UpdateManager
 {
     public static bool isUpdateWaitingRestart;
 
-    /// <summary>
-    ///     CNB 国内镜像仓库，作为国内更新通道使用。
-    /// </summary>
-    private const string CnbRepo = "PCL-Symbio/PCL-Symbio-Edition";
+    /// <summary>更新只来自自己的仓库；Symbio 的更新会把 PCL Trio 换掉。</summary>
+    internal const string GitHubOwner = "aileboeth";
+    internal const string GitHubRepo = "PCL-Trio";
 
     private static UpdatesWrapperModel _remoteServer;
 
-    /// <summary>
-    ///     远端更新源。按配置决定优先顺序，前面的源取不到可用版本时自动回退到下一个。
-    /// </summary>
-    public static UpdatesWrapperModel remoteServer => _remoteServer ??= BuildRemoteServer();
-
-    private static UpdatesWrapperModel BuildRemoteServer()
-    {
-        LauncherUpdateSource preferred;
-        try
-        {
-            preferred = Config.Update.UpdateSource;
-        }
-        catch (Exception ex)
-        {
-            // 配置尚未就绪时按默认顺序继续，避免静态初始化阶段直接抛异常
-            ModBase.Log(ex, "[Update] 读取更新源配置失败，改用默认顺序", ModBase.LogLevel.Developer);
-            preferred = LauncherUpdateSource.CnbFirst;
-        }
-
-        var github = new UpdatesGitHubModel("Hydrogen-Peroxide", "PCL-Symbio-Edition");
-        var cnb = new UpdatesCnbModel(CnbRepo);
-
-        List<IUpdateSource> sources = preferred switch
-        {
-            LauncherUpdateSource.GitHubFirst => [github, cnb],
-            LauncherUpdateSource.CnbOnly => [cnb],
-            LauncherUpdateSource.GitHubOnly => [github],
-            _ => [cnb, github]
-        };
-        ModBase.Log("[Update] 更新源顺序：" + string.Join(" → ", sources.Select(x => x.SourceName)));
-        return new UpdatesWrapperModel(sources);
-    }
-
-    /// <summary>
-    ///     配置中的更新源发生变化后重建源列表，丢弃上一个源的版本缓存。
-    /// </summary>
-    public static void RebuildRemoteServer()
-    {
-        _remoteServer = BuildRemoteServer();
-    }
+    public static UpdatesWrapperModel remoteServer => _remoteServer ??= new UpdatesWrapperModel([new UpdatesGitHubModel(GitHubOwner, GitHubRepo)]);
 
     public static bool IsCurrentVersionBeta
     {
@@ -109,7 +69,7 @@ public static class UpdateManager
 
     public static void UpdateStart(UpdateEnums.UpdateType type, string receivedKey = null, bool forceValidated = false)
     {
-        var dlTargetPath = ModBase.exePath + @"PCL\Plain Craft Launcher Symbio Edition.exe";
+        var dlTargetPath = ModBase.exePath + @"PCLTrio\PCL Trio Update.exe";
         ModBase.RunInNewThread(() =>
         {
             try
@@ -132,7 +92,7 @@ public static class UpdateManager
                                 Lang.Text("Update.Action"),
                                 Lang.Text("Common.Action.Cancel")
                             ) == 1)
-                            ModMain.frmMain.PageChange(FormMain.PageType.Setup, FormMain.PageSubType.SetupAbout);
+                            ModMain.frmMain.PageChange(FormMain.PageType.Setup, FormMain.PageSubType.SetupUpdate);
                     });
                     return;
                     // 构造步骤加载器
@@ -213,7 +173,7 @@ public static class UpdateManager
     {
         try
         {
-            var fileName = ModBase.exePath + @"PCL\Plain Craft Launcher Symbio Edition.exe";
+            var fileName = ModBase.exePath + @"PCLTrio\PCL Trio Update.exe";
             if (!File.Exists(fileName))
             {
                 ModBase.Log("[System] 更新失败：未找到更新文件");

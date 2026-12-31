@@ -50,11 +50,11 @@
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="10,0,0,0">
                                 <local:SymbioIconButton x:Name="BtnRefresh" SvgIcon="lucide/refresh-cw"
-                                                        Style="{StaticResource SeIconButton}" CornerRadius="8"
+                                                        CornerRadius="8"
                                                         ToolTip="{DynamicResource Tools.SkinLibrary.Refresh}"
                                                         Click="BtnRefresh_Click" />
                                 <local:SymbioIconButton x:Name="BtnOpenFolder" SvgIcon="lucide/folder-open"
-                                                        Style="{StaticResource SeIconButton}" Margin="6,0,0,0"
+                                                        Margin="6,0,0,0"
                                                         CornerRadius="8" ToolTip="{DynamicResource Tools.SkinLibrary.OpenFolder}"
                                                         Click="BtnOpenFolder_Click" />
                             </StackPanel>

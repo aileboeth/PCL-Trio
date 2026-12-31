@@ -19,7 +19,7 @@ public sealed partial class BedrockDeploymentGuard : IDisposable
 
     // 安装包由同一 Windows 用户的所有启动器共用，锁不能随实例目录或界面变化。
     internal static string LockPath { private get; set; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCLSE", "bedrock-deployment.lock");
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCLTrio", "bedrock-deployment.lock");
 
     private BedrockDeploymentGuard(FileStream file, long generation, Action<bool>? onDelayed)
     {

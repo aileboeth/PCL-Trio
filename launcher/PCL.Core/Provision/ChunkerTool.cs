@@ -41,7 +41,7 @@ public static class ChunkerTool
     public static async Task<ToolDefinition> ResolveLatestAsync(CancellationToken cancellationToken = default)
     {
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("PCL-Symbio-Edition");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("PCL-Trio");
         http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
 
         var json = await http.GetStringAsync(LatestApi, cancellationToken).ConfigureAwait(false);

@@ -184,7 +184,12 @@
                             <local:ButtonRipple Brush="{TemplateBinding Foreground}" CornerRadius="{StaticResource SyRadiusControl}" />
                             <ContentPresenter Margin="{TemplateBinding Padding}" RecognizesAccessKey="True"
                                               HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
+                                <!-- 纯文字内容会套用全局 TextBlock 样式的黑色，这里改为沿用按钮自己的文字颜色。 -->
+                                <ContentPresenter.Resources>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource LaunchTextTypography}" />
+                                </ContentPresenter.Resources>
+                            </ContentPresenter>
                         </Grid>
                     </Border>
                     <ControlTemplate.Triggers>

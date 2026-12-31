@@ -287,7 +287,7 @@ public static class ModFolder
     public static void RefreshInstances(string folder, bool clearCache = false)
     {
         if (string.IsNullOrWhiteSpace(folder)) return;
-        if (clearCache) ModBase.WriteIni(Path.Combine(folder, "PCL.ini"), "InstanceCache", "");
+        if (clearCache) ModBase.WriteIni(Path.Combine(folder, "PCLTrio.ini"), "InstanceCache", "");
         if (string.Equals(folder, mcFolderSelected, StringComparison.OrdinalIgnoreCase))
             ModLoader.LoaderFolderRun(ModInstanceList.mcInstanceListLoader, folder,
                 clearCache ? ModLoader.LoaderFolderRunType.ForceRun : ModLoader.LoaderFolderRunType.RunOnUpdated,

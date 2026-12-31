@@ -64,14 +64,14 @@ public static class Paths
     static Paths()
     {
 #if DEBUG
-        const string name = "PCLSE_Debug";
-        const string oldName = ".PCLSEDebug";
+        const string name = "PCLTrio_Debug";
+        const string oldName = ".PCLTrioDebug";
 #else
-        const string name = "PCLSE";
-        const string oldName = ".PCLSE";
+        const string name = "PCLTrio";
+        const string oldName = ".PCLTrio";
 #endif
         // fill paths
-        _data = Path.Combine(DefaultDirectory, "PCL");
+        _data = Path.Combine(DefaultDirectory, "PCLTrio");
         _sharedData = GetSpecialPath(Special.ApplicationData, name);
         _sharedLocalData = GetSpecialPath(Special.LocalApplicationData, name);
         _temp = Path.Combine(Path.GetTempPath(), name);

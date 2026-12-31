@@ -1,0 +1,1031 @@
+diff --git a/crates/horizon-client-render/src/chat.rs b/crates/horizon-client-render/src/chat.rs
+index 3c8ea92..4106858 100644
+--- a/crates/horizon-client-render/src/chat.rs
++++ b/crates/horizon-client-render/src/chat.rs
+@@ -1758,7 +1758,10 @@ pub fn normalize_chat_message(message: &str) -> String {
+     // String.trim: the code points up to U+0020, which is not `str::trim`'s
+     // Unicode whitespace (U+00A0 is not Java whitespace and stays).
+     let trimmed = message.trim_matches(|c: char| c <= ' ');
+-    truncate_utf16(&normalize_space(trimmed), 256)
++    truncate_utf16(
++        &normalize_space(trimmed),
++        horizon_protocol::trio::CLIENT.chat(),
++    )
+ }
+ /// `StringUtils.normalizeSpace`: one space for every run of
+ /// `Character.isWhitespace`, and none at either end.
+@@ -1808,7 +1811,7 @@ impl ChatScreen {
+         abilities: ChatAbilities,
+     ) -> Self {
+         let mut input = TextField::new(4, height - 12, width - 4, 12);
+-        input.max_length = 256;
++        input.max_length = horizon_protocol::trio::CLIENT.chat();
+         input.bordered = false;
+         input.focused = true;
+         input.set_value(m, initial);
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index c013a61..06c7cda 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -2850,7 +2850,7 @@ impl Game<'_> {
+     /// as `in_wall` has it.
+     fn closest_space_nudge(&self) -> [Option<f64>; 2] {
+         match self.player.as_ref() {
+-            Some(p) if !p.spectator && self.riding.is_none() => {
++            Some(p) if !p.no_physics() && self.riding.is_none() => {
+                 closest_space_nudge(p, &self.world, self.res.facts(), self.res.collision())
+             }
+             _ => [None; 2],
+@@ -3293,7 +3293,7 @@ impl Game<'_> {
+         self.ensure_stateful_entity_table();
+         // Spectators ignore block triggers (Entity.isIgnoringBlockTriggers).
+         let spectator = self.spectator();
+-        let player_box = self.player.as_ref().filter(|_| !spectator).map(|p| {
++        let player_box = self.player.as_ref().filter(|p| !spectator && !p.no_physics()).map(|p| {
+             let w = f64::from(p.dimensions.width) / 2.0;
+             (
+                 [p.position.x - w, p.position.y, p.position.z - w],
+diff --git a/crates/horizon-client/src/game/interface/render_tick.rs b/crates/horizon-client/src/game/interface/render_tick.rs
+index ded4d5e..e1aaa56 100644
+--- a/crates/horizon-client/src/game/interface/render_tick.rs
++++ b/crates/horizon-client/src/game/interface/render_tick.rs
+@@ -466,7 +466,7 @@ impl Game<'_> {
+         let modded = mod_api::__private::listened(mod_api::HookId::ExtractBlockScreenEffect);
+         let mut block = None;
+         let mut custom = [None; 3];
+-        if !spectator {
++        if !spectator && !p.no_physics() {
+             // Frustum.getNearPlaneBounds, moved to the eye.
+             let (near_min, near_max) = horizon_client::camera::near_plane_bounds(
+                 self.fov_degrees(partial, eye),
+diff --git a/crates/horizon-client/src/game/network/remote_chat.rs b/crates/horizon-client/src/game/network/remote_chat.rs
+index e73c1b1..5622bed 100644
+--- a/crates/horizon-client/src/game/network/remote_chat.rs
++++ b/crates/horizon-client/src/game/network/remote_chat.rs
+@@ -244,7 +244,7 @@ impl Game<'_> {
+     /// ClientPacketListener.sendChat: the last-seen update goes with every
+     /// message; the signature only with a chat session.
+     pub(super) fn send_signed_chat(&mut self, content: &str) {
+-        let content = truncate_utf16(content, 256);
++        let content = truncate_utf16(content, horizon_protocol::trio::CLIENT.chat());
+         let (timestamp, salt) = (auth::now_millis(), salt());
+         let Some(r) = self.remote.as_mut() else {
+             return;
+diff --git a/crates/horizon-client/src/lan/guest.rs b/crates/horizon-client/src/lan/guest.rs
+index 7bf318c..6f76fab 100644
+--- a/crates/horizon-client/src/lan/guest.rs
++++ b/crates/horizon-client/src/lan/guest.rs
+@@ -1631,6 +1631,10 @@ impl Guest {
+             }
+         }
+     }
++    /// PCL Trio: Carpet's `creativeNoClip`: a flying creative player goes through blocks.
++    pub fn no_clip(&self) -> bool {
++        self.creative() && self.abilities.flying && horizon_protocol::trio::SERVER.no_clip()
++    }
+     pub fn spectator(&self) -> bool {
+         self.game_mode == SPECTATOR
+     }
+diff --git a/crates/horizon-client/src/lan/hub.rs b/crates/horizon-client/src/lan/hub.rs
+index 8b71a94..2c49cd9 100644
+--- a/crates/horizon-client/src/lan/hub.rs
++++ b/crates/horizon-client/src/lan/hub.rs
+@@ -2674,6 +2674,15 @@ impl Hub {
+             difficulty: ctx.difficulty,
+             locked: ctx.difficulty_locked,
+         }));
++        // PCL Trio: the rules a client has to know (`horizon_protocol::trio`).
++        if let Some(data) = horizon_protocol::trio::rules() {
++            g.send(&C::CustomPayload(
++                horizon_protocol::packets::configuration::CustomPayload {
++                    channel: horizon_protocol::trio::CHANNEL.into(),
++                    data,
++                },
++            ));
++        }
+         g.send(&g.abilities_packet());
+         g.send(&C::SetHeldSlot(play::SetHeldSlot {
+             slot: g.selected as i32,
+diff --git a/crates/horizon-client/src/lan/hub/chat.rs b/crates/horizon-client/src/lan/hub/chat.rs
+index 71c6b37..ba55a33 100644
+--- a/crates/horizon-client/src/lan/hub/chat.rs
++++ b/crates/horizon-client/src/lan/hub/chat.rs
+@@ -413,6 +413,20 @@ impl Hub {
+                 .iter()
+                 .map(|s| g.signatures.pack(s))
+                 .collect();
++            // PCL Trio: a client without TIS's rule cannot read a longer line as player chat; as a
++            // disguised one, which has no such limit, everyone can.
++            if message.content.encode_utf16().count() > horizon_protocol::trio::CHAT {
++                let line = message.unsigned_content.clone().unwrap_or_else(|| {
++                    crate::lan::data::component_nbt(
++                        &crate::text::Text::literal(message.content.clone()).component(),
++                    )
++                });
++                g.send(&C::DisguisedChat(play::DisguisedChat {
++                    message: line,
++                    chat_type: bound.clone(),
++                }));
++                return false;
++            }
+             g.send(&C::PlayerChat(play::PlayerChat {
+                 global_index: g.chat_index,
+                 sender: message.sender,
+diff --git a/crates/horizon-client/src/lan/hub/move_collision.rs b/crates/horizon-client/src/lan/hub/move_collision.rs
+index 6ba0b2e..afd2552 100644
+--- a/crates/horizon-client/src/lan/hub/move_collision.rs
++++ b/crates/horizon-client/src/lan/hub/move_collision.rs
+@@ -50,12 +50,12 @@ impl Hub {
+                 vertical_collision: None,
+             };
+         };
+-        if g.spectator() || g.sleeping {
++        if g.spectator() || g.sleeping || g.no_clip() {
+             return MoveCheck {
+                 wrongly: false,
+                 refusal: None,
+                 stands: false,
+-                vertical_collision: g.spectator().then_some((false, false)),
++                vertical_collision: (g.spectator() || g.no_clip()).then_some((false, false)),
+             };
+         }
+         // Entity.collide: the level's blocks, the entities that `canBeCollidedWith` the
+diff --git a/crates/horizon-client/src/motion.rs b/crates/horizon-client/src/motion.rs
+index f46a2d1..76165f0 100644
+--- a/crates/horizon-client/src/motion.rs
++++ b/crates/horizon-client/src/motion.rs
+@@ -673,6 +673,17 @@ pub struct PlayerMotion {
+     pub inside_quiet: Option<Box<crate::block_contact::QuietBox>>,
+ }
+ impl PlayerMotion {
++    /// `Entity.noPhysics`: a spectator, or with Carpet's `creativeNoClip` a flying creative player
++    /// (PCL Trio).
++    pub fn no_physics(&self) -> bool {
++        use horizon_protocol::trio::{CLIENT, SERVER};
++        // A process is a client or a server: the other side's switch stays off.
++        self.spectator
++            || self.flying
++                && self.may_fly
++                && self.invulnerable
++                && (CLIENT.no_clip() || SERVER.no_clip())
++    }
+     /// `ServerGamePacketListenerImpl.handleMovePlayer`: the movement the client
+     /// sent is the server copy's own delta movement. A glide's wall hit reads it
+     /// as the speed the glide had (`LivingEntity.handleFallFlyingCollisions`'s
+@@ -1353,7 +1364,7 @@ impl MotionWorld<'_, '_, '_> {
+         } else {
+             self.player.fall_fly_ticks = 0;
+         }
+-        if self.player.spectator {
++        if self.player.no_physics() {
+             self.player.ground.on_ground = false;
+         }
+         if self.player.flying {
+@@ -2221,7 +2232,7 @@ impl MotionWorld<'_, '_, '_> {
+             _ => {}
+         }
+         // isAffectedByBlocks: no physics for spectators.
+-        if self.player.spectator {
++        if self.player.no_physics() {
+             drop(Restore(movements, visited, effects));
+             return Ok(());
+         }
+@@ -2909,7 +2920,7 @@ impl MotionWorld<'_, '_, '_> {
+     /// not as velocity or an absolute correction. If walking already changed
+     /// the footprint, clip the granted translation again; do not grant a new step.
+     pub fn predict_player_displacement(&mut self, delta: Vec3) -> Result<()> {
+-        let movement = if self.player.spectator {
++        let movement = if self.player.no_physics() {
+             delta
+         } else {
+             self.resolve_player_movement(delta, 0.0)?
+@@ -2926,7 +2937,7 @@ impl MotionWorld<'_, '_, '_> {
+         let mut ground = self.player.ground;
+         ground.supporting_block = None;
+         ground.on_ground_no_blocks = false;
+-        let blocks = !self.player.spectator;
++        let blocks = !self.player.no_physics();
+         ground.check_support(blocks, bounds, None, |area| {
+             let exclusions = self.player.collision_exclusions.boxes();
+             if exclusions.is_empty() {
+@@ -3115,7 +3126,7 @@ impl EdgeBackoffWorld for MotionWorld<'_, '_, '_> {
+ impl EntityMoveWorld for MotionWorld<'_, '_, '_> {
+     type Error = Box<dyn std::error::Error>;
+     fn no_physics(&self) -> bool {
+-        self.player.spectator
++        self.player.no_physics()
+     }
+     fn position(&self) -> Vec3 {
+         self.player.position
+diff --git a/crates/horizon-client/src/net.rs b/crates/horizon-client/src/net.rs
+index 8f80170..144fdb4 100644
+--- a/crates/horizon-client/src/net.rs
++++ b/crates/horizon-client/src/net.rs
+@@ -474,6 +474,8 @@ impl Session {
+         resources: Arc<ItemData>,
+         lan: bool,
+     ) -> Self {
++        // PCL Trio: another server, other rules.
++        horizon_protocol::trio::CLIENT.set(false, false);
+         let (send, events) = event_channel();
+         let payload_events = send.clone();
+         let captured_payloads =
+@@ -2066,6 +2068,10 @@ fn receive_play(
+                 }
+             }
+             // A far tile, straight to the sampler waiting for it.
++            // PCL Trio: the rules a Carpet server, or ours, has on.
++            play::Clientbound::CustomPayload(p) if p.channel == horizon_protocol::trio::CHANNEL => {
++                horizon_protocol::trio::receive(&horizon_protocol::trio::CLIENT, &p.data);
++            }
+             play::Clientbound::CustomPayload(p) if p.channel == crate::lod_net::CHANNEL => {
+                 far.deliver(p.data);
+             }
+diff --git a/crates/horizon-client/src/pose.rs b/crates/horizon-client/src/pose.rs
+index 7220f34..8b26967 100644
+--- a/crates/horizon-client/src/pose.rs
++++ b/crates/horizon-client/src/pose.rs
+@@ -280,7 +280,7 @@ impl MotionWorld<'_, '_, '_> {
+         } else {
+             Pose::Standing
+         };
+-        if !self.player.spectator {
++        if !self.player.no_physics() {
+             let d_dim = self.player.dimensions_for_pose(desired)?;
+             let swim_dim = self.player.dimensions_for_pose(Pose::Swimming)?;
+             if d_dim.width >= swim_dim.width
+@@ -298,7 +298,10 @@ impl MotionWorld<'_, '_, '_> {
+         // only past this swimming-fit guard, which returns early for
+         // passengers as well.
+         let pose =
+-            if self.player.spectator || self.player.is_passenger || self.can_fit_pose(desired)? {
++            if self.player.no_physics()
++                || self.player.is_passenger
++                || self.can_fit_pose(desired)?
++            {
+                 desired
+             } else if self.can_fit_pose(Pose::Crouching)? {
+                 Pose::Crouching
+diff --git a/crates/horizon-protocol/src/lib.rs b/crates/horizon-protocol/src/lib.rs
+index 6bc6709..6739696 100644
+--- a/crates/horizon-protocol/src/lib.rs
++++ b/crates/horizon-protocol/src/lib.rs
+@@ -43,6 +43,7 @@ pub mod secure_chat;
+ pub mod server_status;
+ pub mod servers;
+ pub mod text;
++pub mod trio;
+ pub mod viewed_levels;
+ 
+ /// SharedConstants.getProtocolVersion().
+diff --git a/crates/horizon-protocol/src/packets/play.rs b/crates/horizon-protocol/src/packets/play.rs
+index 1e5650b..dfc88ee 100644
+--- a/crates/horizon-protocol/src/packets/play.rs
++++ b/crates/horizon-protocol/src/packets/play.rs
+@@ -610,12 +610,22 @@ impl Codec<(i32, Vec<i64>)> for FilterMask {
+         }
+     }
+ }
++/// PCL Trio: a chat line as long as this process's server takes (`trio::SERVER`).
++pub struct ChatLine;
++impl Codec<String> for ChatLine {
++    fn read(r: &mut Reader) -> Result<String> {
++        r.string(crate::trio::SERVER.chat())
++    }
++    fn write(v: &String, w: &mut Writer) {
++        w.string(v)
++    }
++}
+ packet!(PlayerChat {
+     global_index: i32 => VarInt,
+     sender: u128 => Uuid,
+     index: i32 => VarInt,
+     signature: Option<Vec<u8>> => Opt<Signature>,
+-    content: String => StrN<256>,
++    content: String => StrN<{ crate::trio::LONG_CHAT }>,
+     timestamp: i64 => Long,
+     salt: i64 => Long,
+     last_seen: Vec<(i32, Option<Vec<u8>>)> => List<PackedSignature>,
+@@ -1263,7 +1273,7 @@ impl Codec<[u8; 3]> for Fixed3 {
+     }
+ }
+ packet!(Chat {
+-    message: String => StrN<256>,
++    message: String => ChatLine,
+     timestamp: i64 => Long,
+     salt: i64 => Long,
+     signature: Option<Vec<u8>> => Opt<Signature>,
+diff --git a/crates/horizon-protocol/src/trio.rs b/crates/horizon-protocol/src/trio.rs
+new file mode 100644
+index 0000000..767b9ae
+--- /dev/null
++++ b/crates/horizon-protocol/src/trio.rs
+@@ -0,0 +1,104 @@
++//! PCL Trio: two Carpet rules that server and client have to agree on, `chatMessageLengthLimitUnlocked` (Carpet
++//! TIS Addition) and `creativeNoClip` (Carpet). A server tells its clients as Carpet does, on `carpet:hello`, so
++//! Java clients with those mods follow it too, and ours follows a Carpet server.
++use horizon_core::nbt::{self, Compound, JavaString, Limits, Tag};
++use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
++
++pub const CHANNEL: &str = "carpet:hello";
++/// `ServerboundChatPacket`'s limit in UTF-16 units, and what TIS raises it to.
++pub const CHAT: usize = 256;
++pub const LONG_CHAT: usize = 32_000;
++
++const CHAT_RULE: &str = "chatMessageLengthLimitUnlocked";
++const NO_CLIP_RULE: &str = "creativeNoClip";
++
++/// One side's switches.
++pub struct Side {
++    chat: AtomicUsize,
++    no_clip: AtomicBool,
++}
++/// What this process's server allows, and what the server its client plays on does.
++pub static SERVER: Side = Side::new();
++pub static CLIENT: Side = Side::new();
++
++impl Side {
++    const fn new() -> Self {
++        Self {
++            chat: AtomicUsize::new(CHAT),
++            no_clip: AtomicBool::new(false),
++        }
++    }
++    /// The longest chat line, in UTF-16 units.
++    pub fn chat(&self) -> usize {
++        self.chat.load(Relaxed)
++    }
++    pub fn no_clip(&self) -> bool {
++        self.no_clip.load(Relaxed)
++    }
++    pub fn set(&self, long_chat: bool, no_clip: bool) {
++        self.chat
++            .store(if long_chat { LONG_CHAT } else { CHAT }, Relaxed);
++        self.no_clip.store(no_clip, Relaxed);
++    }
++}
++
++/// `ServerNetworkHandler.DataBuilder`: this server's rules for a client; nothing with both off.
++pub fn rules() -> Option<Vec<u8>> {
++    let (long, no_clip) = (SERVER.chat() > CHAT, SERVER.no_clip());
++    (long || no_clip).then(|| encode(long, no_clip)).flatten()
++}
++fn key(name: &str) -> JavaString {
++    JavaString::from(name)
++}
++fn encode(long: bool, no_clip: bool) -> Option<Vec<u8>> {
++    let rule = |name: &str, on: bool| {
++        let value = if on { "true" } else { "false" };
++        let rule = Compound::from([
++            (key("Value"), Tag::String(key(value))),
++            (key("Manager"), Tag::String(key("carpet"))),
++            (key("Rule"), Tag::String(key(name))),
++        ]);
++        (key(name), Tag::Compound(rule))
++    };
++    let rules = Compound::from([rule(CHAT_RULE, long), rule(NO_CLIP_RULE, no_clip)]);
++    let root = Compound::from([(key("Rules"), Tag::Compound(rules))]);
++    nbt::write_network(&Tag::Compound(root), Limits::default()).ok()
++}
++/// `ClientNetworkHandler.onServerData`: the two rules, when a server names them; everything else is not ours.
++pub fn receive(side: &Side, data: &[u8]) {
++    let Ok((Tag::Compound(root), _)) = nbt::read_network(data, Limits::default()) else {
++        return;
++    };
++    let Some(Tag::Compound(rules)) = root.get(&key("Rules")) else {
++        return;
++    };
++    let read = |name: &str| {
++        let Tag::Compound(rule) = rules.get(&key(name))? else {
++            return None;
++        };
++        let Tag::String(value) = rule.get(&key("Value"))? else {
++            return None;
++        };
++        Some(value.to_string_lossy() == "true")
++    };
++    side.set(
++        read(CHAT_RULE).unwrap_or(side.chat() > CHAT),
++        read(NO_CLIP_RULE).unwrap_or(side.no_clip()),
++    );
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_client_hears_what_the_server_says() {
++        let side = Side::new();
++        receive(&side, &encode(true, true).unwrap());
++        assert_eq!((side.chat(), side.no_clip()), (LONG_CHAT, true));
++        receive(&side, &encode(false, true).unwrap());
++        assert_eq!((side.chat(), side.no_clip()), (CHAT, true));
++        receive(&side, b"\x0anonsense");
++        assert_eq!((side.chat(), side.no_clip()), (CHAT, true));
++    }
++}
+\ No newline at end of file
+diff --git a/crates/horizon-world/src/level/mod.rs b/crates/horizon-world/src/level/mod.rs
+index 8683b59..41c607a 100644
+--- a/crates/horizon-world/src/level/mod.rs
++++ b/crates/horizon-world/src/level/mod.rs
+@@ -235,6 +235,7 @@ pub use interact::{InteractionResult, PlayerContext, PlayerEffect, UseBranch, hi
+ pub use pistons::{BlockEventData, MovingPiston};
+ pub use place::{PlaceContext, PlaceOutcome, PlacementContext, PlacementPreview, PlacementSource};
+ pub use portal::PortalShape;
++pub use redstone::set_fast_dust;
+ pub use states::{BlockId, PropKey, StateTable};
+ pub use tick::{Precipitation, PrecipitationKind, RandomTickMask, RandomTickMaskUpdate};
+ pub use ticks::Ticks;
+diff --git a/crates/horizon-world/src/level/redstone.rs b/crates/horizon-world/src/level/redstone.rs
+index f2a2903..fa30356 100644
+--- a/crates/horizon-world/src/level/redstone.rs
++++ b/crates/horizon-world/src/level/redstone.rs
+@@ -18,6 +18,8 @@ use horizon_core::{
+ };
+ 
+ mod experimental;
++pub(super) mod fast;
++pub use fast::set_fast_dust;
+ 
+ const SIGNAL_ORDER: [Direction; 6] = [
+     Direction::Down,
+@@ -191,6 +193,9 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
+             self.experimental_wire_update(pos, orientation, update_shape);
+             return;
+         }
++        if fast::fast_dust() {
++            return self.fast_dust_update(pos, state);
++        }
+         let block_signal = self.wire_block_signal(pos);
+         let target = if block_signal == 15 {
+             15
+diff --git a/crates/horizon-world/src/level/redstone/fast.rs b/crates/horizon-world/src/level/redstone/fast.rs
+new file mode 100644
+index 0000000..29cd934
+--- /dev/null
++++ b/crates/horizon-world/src/level/redstone/fast.rs
+@@ -0,0 +1,401 @@
++//! PCL Trio: Carpet's `fastRedstoneDust`, the redstone dust algorithm by Theosib (`RedstoneWireTurbo`), ported
++//! from fabric-carpet (MIT, Copyright (c) 2020 gnembon) with its order of updates.
++//!
++//! Vanilla's dust updates 42 blocks around itself for every change, once for each step its power takes. This
++//! walks outwards from the first change layer by layer, away from where the change came from, so nearly every
++//! dust gets its final power at the first visit, and each neighbour hears of it once.
++use super::super::{
++    LevelAccess, Sim, flags,
++    update::{UPDATE_SHAPE_ORDER, rel},
++};
++use crate::registry::BlockStateId;
++use horizon_core::{fast_hash::FxHashMap, position::BlockPos};
++use std::sync::atomic::{AtomicBool, Ordering};
++
++static ON: AtomicBool = AtomicBool::new(false);
++/// Switches the algorithm on or off for every level of this process.
++pub fn set_fast_dust(on: bool) {
++    ON.store(on, Ordering::Relaxed);
++}
++pub(super) fn fast_dust() -> bool {
++    #[cfg(test)]
++    if let Some(on) = TEST.with(std::cell::Cell::get) {
++        return on;
++    }
++    ON.load(Ordering::Relaxed)
++}
++#[cfg(test)]
++thread_local!(pub(crate) static TEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) });
++
++/// The 24 blocks a dust's change reaches (`computeAllNeighbors`).
++const NEIGHBORS: [[i32; 3]; 24] = [
++    [-1, 0, 0],
++    [1, 0, 0],
++    [0, -1, 0],
++    [0, 1, 0],
++    [0, 0, -1],
++    [0, 0, 1],
++    [-2, 0, 0],
++    [-1, -1, 0],
++    [-1, 1, 0],
++    [-1, 0, -1],
++    [-1, 0, 1],
++    [2, 0, 0],
++    [1, -1, 0],
++    [1, 1, 0],
++    [1, 0, -1],
++    [1, 0, 1],
++    [0, -2, 0],
++    [0, -1, -1],
++    [0, -1, 1],
++    [0, 2, 0],
++    [0, 1, -1],
++    [0, 1, 1],
++    [0, 0, -2],
++    [0, 0, 2],
++];
++/// Which of them dust reaches by its power: the ones beside it, and up and down the steps.
++const CONNECTS: [bool; 24] = [
++    true, true, false, false, true, true, false, true, true, false, false, false, true, true,
++    false, false, false, true, true, false, true, true, false, false,
++];
++/// The order of the 24 by the way the power runs: north, east, south, west.
++const REORDERING: [[usize; 24]; 4] = [
++    [
++        2, 3, 16, 19, 0, 4, 1, 5, 7, 8, 17, 20, 12, 13, 18, 21, 6, 9, 22, 14, 11, 10, 23, 15,
++    ],
++    [
++        2, 3, 16, 19, 4, 1, 5, 0, 17, 20, 12, 13, 18, 21, 7, 8, 22, 14, 11, 15, 23, 9, 6, 10,
++    ],
++    [
++        2, 3, 16, 19, 1, 5, 0, 4, 12, 13, 18, 21, 7, 8, 17, 20, 11, 15, 23, 10, 6, 14, 22, 9,
++    ],
++    [
++        2, 3, 16, 19, 5, 0, 4, 1, 18, 21, 7, 8, 17, 20, 12, 13, 23, 10, 6, 9, 22, 15, 11, 14,
++    ],
++];
++/// In that order: above the dust, the four beside it, and the ones above and below those.
++const ABOVE: usize = 1;
++const BESIDE: [usize; 4] = [4, 5, 6, 7];
++const BESIDE_UP: [usize; 4] = [9, 11, 13, 15];
++const BESIDE_DOWN: [usize; 4] = [8, 10, 12, 14];
++
++#[derive(Clone, Copy, PartialEq)]
++enum Kind {
++    Dust,
++    Other,
++}
++struct Node {
++    pos: BlockPos,
++    state: BlockStateId,
++    kind: Kind,
++    layer: i32,
++    visited: bool,
++    x_bias: i32,
++    z_bias: i32,
++    neighbors: Option<[Option<u32>; 24]>,
++}
++/// The walk under way: kept with the level's ticks, since a change on the way can bring another dust's update
++/// (`scheduleReentrantNeighborChanged`).
++#[derive(Default)]
++pub(crate) struct FastDust {
++    nodes: Vec<Node>,
++    at: FxHashMap<BlockPos, u32>,
++    queues: [Vec<u32>; 3],
++    layer: i32,
++}
++impl FastDust {
++    fn shift(&mut self) {
++        self.queues[0].clear();
++        self.queues.rotate_left(1);
++    }
++    fn node(&mut self, i: u32) -> &mut Node {
++        &mut self.nodes[i as usize]
++    }
++}
++
++/// `computeHeading`. Carpet draws a random way when the power has none; the position decides here, so the same
++/// contraption does the same every time.
++fn heading(x: i32, z: i32, pos: BlockPos) -> usize {
++    match (x + 1) + 3 * (z + 1) {
++        0..=2 => 0,
++        3 => 3,
++        5 => 1,
++        6..=8 => 2,
++        _ => (pos.x.wrapping_mul(31) ^ pos.y.wrapping_mul(7) ^ pos.z.wrapping_mul(17)) as usize & 3,
++    }
++}
++
++impl<L: LevelAccess + ?Sized> Sim<'_, L> {
++    /// `updateSurroundingRedstone`.
++    pub(super) fn fast_dust_update(&mut self, pos: BlockPos, state: BlockStateId) {
++        // `updateLogicPublic`: this dust's own power.
++        let signal = self.wire_block_signal(pos);
++        let target = if signal == 15 {
++            15
++        } else {
++            signal.max(self.wire_incoming_signal(pos))
++        };
++        if self.b.table.int(state, self.b.props.power) == target {
++            return;
++        }
++        let next = self.b.table.set_int(state, self.b.props.power, target);
++        if self.state(pos) == state && self.fast_dust_set(pos, next) {
++            self.fast_dust_shapes(pos, next);
++        }
++        let walk = &mut self.ticks.fast_dust;
++        if walk.layer > 0 || !walk.at.is_empty() {
++            return self.fast_dust_reentrant(pos, next);
++        }
++        let first = self.fast_dust_add(pos, next, Kind::Dust, true);
++        self.fast_dust_propagate(first, 0);
++        self.fast_dust_walk();
++        let walk = &mut self.ticks.fast_dust;
++        walk.nodes.clear();
++        walk.at.clear();
++    }
++
++    /// Whether the dust at `pos`, if any, has the power its surroundings give it.
++    #[cfg(test)]
++    pub(crate) fn dust_is_settled(&self, pos: BlockPos) -> bool {
++        let state = self.state(pos);
++        !self.b.is_block(state, self.b.named.redstone_wire)
++            || self.wire_power_of(state)
++                == self
++                    .wire_block_signal(pos)
++                    .max(self.wire_incoming_signal(pos))
++    }
++
++    /// No shape updates of its own: `fast_dust_shapes` makes them at once instead of queueing them.
++    fn fast_dust_set(&mut self, pos: BlockPos, state: BlockStateId) -> bool {
++        self.set_block(
++            pos,
++            state,
++            flags::UPDATE_CLIENTS | flags::UPDATE_KNOWN_SHAPE,
++        )
++    }
++
++    /// `updateNeighborShapes`.
++    fn fast_dust_shapes(&mut self, pos: BlockPos, state: BlockStateId) {
++        const LIMIT: i32 = 512;
++        let known = flags::UPDATE_CLIENTS | flags::UPDATE_KNOWN_SHAPE;
++        self.wire_update_indirect(state, pos, known, LIMIT);
++        for direction in UPDATE_SHAPE_ORDER {
++            let neighbour = rel(pos, direction);
++            let old = self.state(neighbour);
++            let new = self.update_shape(old, neighbour, direction.opposite(), pos, state);
++            self.update_or_destroy(old, new, neighbour, flags::UPDATE_CLIENTS, LIMIT);
++        }
++    }
++
++    fn fast_dust_add(&mut self, pos: BlockPos, state: BlockStateId, kind: Kind, visited: bool) -> u32 {
++        let walk = &mut self.ticks.fast_dust;
++        let i = walk.nodes.len() as u32;
++        walk.nodes.push(Node {
++            pos,
++            state,
++            kind,
++            layer: 0,
++            visited,
++            x_bias: 0,
++            z_bias: 0,
++            neighbors: None,
++        });
++        walk.at.insert(pos, i);
++        i
++    }
++
++    /// `identifyNode`: what is there; dust that lost its support drops.
++    fn fast_dust_identify(&mut self, pos: BlockPos) -> (BlockStateId, Kind) {
++        let state = self.state(pos);
++        if !self.b.is_block(state, self.b.named.redstone_wire) {
++            return (state, Kind::Other);
++        }
++        if self.can_survive(state, pos) {
++            return (state, Kind::Dust);
++        }
++        self.drop_resources(state, pos);
++        self.remove_block(pos, false);
++        (state, Kind::Other)
++    }
++
++    fn fast_dust_neighbors(&mut self, i: u32) -> [Option<u32>; 24] {
++        if let Some(known) = self.ticks.fast_dust.node(i).neighbors {
++            return known;
++        }
++        let (pos, x_bias, z_bias) = {
++            let node = self.ticks.fast_dust.node(i);
++            (node.pos, node.x_bias, node.z_bias)
++        };
++        let mut found = [None; 24];
++        for (k, [x, y, z]) in NEIGHBORS.into_iter().enumerate() {
++            let at = BlockPos::new(pos.x + x, pos.y + y, pos.z + z);
++            let known = self.ticks.fast_dust.at.get(&at).copied();
++            let n = match known {
++                Some(n) => n,
++                None => {
++                    let (state, kind) = self.fast_dust_identify(at);
++                    self.fast_dust_add(at, state, kind, false)
++                }
++            };
++            // Dust that is out of reach is no neighbour: its power is not this one's business.
++            if CONNECTS[k] || self.ticks.fast_dust.node(n).kind != Kind::Dust {
++                found[k] = Some(n);
++            }
++        }
++        // Where the power comes from: the sides already visited.
++        let from = |sides: [usize; 3]| {
++            sides
++                .into_iter()
++                .any(|k| found[k].is_some_and(|n| self.ticks.fast_dust.nodes[n as usize].visited))
++        };
++        let (west, east) = (from([0, 7, 8]), from([1, 12, 13]));
++        let (north, south) = (from([4, 17, 20]), from([5, 18, 21]));
++        let (mut x, mut z) = (
++            i32::from(west) - i32::from(east),
++            i32::from(north) - i32::from(south),
++        );
++        if x == 0 && z == 0 {
++            (x, z) = (x_bias, z_bias);
++        } else if x != 0 && z != 0 {
++            // `xbias` is asked first, then `zbias`: both can clear.
++            if x_bias != 0 {
++                z = 0;
++            }
++            if z_bias != 0 {
++                x = 0;
++            }
++        }
++        for n in found.into_iter().flatten() {
++            let node = self.ticks.fast_dust.node(n);
++            (node.x_bias, node.z_bias) = (x, z);
++        }
++        let ordered = REORDERING[heading(x, z, pos)].map(|k| found[k]);
++        self.ticks.fast_dust.node(i).neighbors = Some(ordered);
++        ordered
++    }
++
++    /// `propagateChanges`: the neighbours are due in the next layer, the ones above and below once more after it.
++    fn fast_dust_propagate(&mut self, i: u32, layer: i32) {
++        let neighbors = self.fast_dust_neighbors(i);
++        let walk = &mut self.ticks.fast_dust;
++        for (queue, due, count) in [(1, layer + 1, 24), (2, layer + 2, 4)] {
++            for n in neighbors[..count].iter().copied().flatten() {
++                let node = &mut walk.nodes[n as usize];
++                if due > node.layer {
++                    node.layer = due;
++                    walk.queues[queue].push(n);
++                }
++            }
++        }
++    }
++
++    /// `breadthFirstWalk`.
++    fn fast_dust_walk(&mut self) {
++        let wire = self.b.named.redstone_wire;
++        self.ticks.fast_dust.shift();
++        self.ticks.fast_dust.layer = 1;
++        loop {
++            let walk = &mut self.ticks.fast_dust;
++            if walk.queues[0].is_empty() && walk.queues[1].is_empty() {
++                break;
++            }
++            for i in std::mem::take(&mut walk.queues[0]) {
++                let node = self.ticks.fast_dust.node(i);
++                let pos = node.pos;
++                if node.kind == Kind::Dust {
++                    self.fast_dust_visit(i);
++                } else {
++                    let state = self.state(pos);
++                    self.neighbor_changed(state, pos, wire, false);
++                }
++            }
++            self.ticks.fast_dust.shift();
++            self.ticks.fast_dust.layer += 1;
++        }
++        self.ticks.fast_dust.layer = 0;
++    }
++
++    /// `updateNode`.
++    fn fast_dust_visit(&mut self, i: u32) {
++        let node = self.ticks.fast_dust.node(i);
++        node.visited = true;
++        let old = node.state;
++        let new = self.fast_dust_power(i);
++        if new != old {
++            self.ticks.fast_dust.node(i).state = new;
++            let layer = self.ticks.fast_dust.layer;
++            self.fast_dust_propagate(i, layer);
++        }
++    }
++
++    /// `calculateCurrentChanges`.
++    fn fast_dust_power(&mut self, i: u32) -> BlockStateId {
++        let (pos, state) = {
++            let node = self.ticks.fast_dust.node(i);
++            (node.pos, node.state)
++        };
++        let signal = self.wire_block_signal(pos);
++        let mut strongest = 0;
++        if signal < 15 {
++            let neighbors = self.fast_dust_neighbors(i);
++            let read = |n: Option<u32>| {
++                n.map(|n| {
++                    let node = &self.ticks.fast_dust.nodes[n as usize];
++                    let power = if node.kind == Kind::Dust {
++                        self.b.table.int(node.state, self.b.props.power)
++                    } else {
++                        0
++                    };
++                    (power, self.is_redstone_conductor(node.state, node.pos))
++                })
++                .unwrap_or((0, false))
++            };
++            let covered = read(neighbors[ABOVE]).1;
++            for side in 0..4 {
++                let (power, conductor) = read(neighbors[BESIDE[side]]);
++                strongest = strongest.max(power);
++                if !conductor {
++                    strongest = strongest.max(read(neighbors[BESIDE_DOWN[side]]).0);
++                } else if !covered {
++                    strongest = strongest.max(read(neighbors[BESIDE_UP[side]]).0);
++                }
++            }
++        }
++        let power = signal.max(strongest - 1);
++        if self.b.table.int(state, self.b.props.power) == power {
++            return state;
++        }
++        let there = self.state(pos);
++        if !self.b.is_block(there, self.b.named.redstone_wire) {
++            return self.b.table.set_int(state, self.b.props.power, power);
++        }
++        // Carpet writes back the state it noted when the walk came by, and with it connections that have
++        // changed since; only the power is this walk's.
++        let new = self.b.table.set_int(there, self.b.props.power, power);
++        if self.fast_dust_set(pos, new) {
++            self.fast_dust_shapes(pos, new);
++        }
++        new
++    }
++
++    /// `scheduleReentrantNeighborChanged`: a dust changed in the middle of a walk joins it.
++    fn fast_dust_reentrant(&mut self, pos: BlockPos, state: BlockStateId) {
++        let known = self.ticks.fast_dust.at.get(&pos).copied();
++        let i = match known {
++            Some(i) => i,
++            None => self.fast_dust_add(pos, state, Kind::Dust, true),
++        };
++        let node = self.ticks.fast_dust.node(i);
++        node.state = state;
++        // What is around may have changed too.
++        for n in node.neighbors.into_iter().flatten().flatten() {
++            let at = self.ticks.fast_dust.node(n).pos;
++            let (state, kind) = self.fast_dust_identify(at);
++            let node = self.ticks.fast_dust.node(n);
++            (node.state, node.kind) = (state, kind);
++        }
++        let layer = self.ticks.fast_dust.layer;
++        self.fast_dust_propagate(i, layer);
++    }
++}
+\ No newline at end of file
+diff --git a/crates/horizon-world/src/level/tests/redstone.rs b/crates/horizon-world/src/level/tests/redstone.rs
+index a03a83f..563e528 100644
+--- a/crates/horizon-world/src/level/tests/redstone.rs
++++ b/crates/horizon-world/src/level/tests/redstone.rs
+@@ -1,5 +1,134 @@
+ use super::*;
+ 
++/// PCL Trio: Theosib's dust algorithm ends with the same power and the same connections in every dust as
++/// vanilla's. Circuits drawn by lot, dust placed as a player places it, on two floors with steps, lamps,
++/// glowstone and doors; then their sources go on and off in both ways, and every block is compared.
++#[test]
++fn fast_dust_ends_where_vanilla_does() {
++    use crate::level::redstone::fast::TEST;
++    const SIZE: i32 = 11;
++    let run = |seed: u32, fast: bool| {
++        let mut x = seed.wrapping_mul(2_654_435_761) | 1;
++        let mut draw = move |n: u32| {
++            x ^= x << 13;
++            x ^= x >> 17;
++            x ^= x << 5;
++            x % n
++        };
++        TEST.with(|t| t.set(Some(false)));
++        let mut w = world!();
++        let [stone, glowstone, lamp, source, air] = [
++            "stone",
++            "glowstone",
++            "redstone_lamp",
++            "redstone_block",
++            "air",
++        ]
++        .map(|name| w.id(name, &[]));
++        let (mut dust, mut sources) = (Vec::new(), Vec::new());
++        for x in 0..SIZE {
++            for z in 0..SIZE {
++                w.set(BlockPos::new(x, 4, z), stone);
++                let ground = match draw(10) {
++                    0 | 1 => stone,
++                    2 => glowstone,
++                    3 => lamp,
++                    _ => air,
++                };
++                w.set(BlockPos::new(x, 5, z), ground);
++                let top = BlockPos::new(x, if ground == air { 5 } else { 6 }, z);
++                match draw(12) {
++                    0 => sources.push(top),
++                    1 | 2 => {}
++                    _ => dust.push(top),
++                }
++            }
++        }
++        for pos in dust {
++            let ground = BlockPos::new(pos.x, pos.y - 1, pos.z);
++            let placed = w.place("redstone", ground, Direction::Up, 0.0, 0.0, 0.0);
++            assert!(matches!(placed, PlaceOutcome::Placed { .. }));
++        }
++        TEST.with(|t| t.set(Some(fast)));
++        let mut seen = Vec::new();
++        for _ in 0..40 {
++            let pos = sources[draw(sources.len() as u32) as usize];
++            let next = if w.get(pos) == source { air } else { source };
++            w.set(pos, next);
++            for _ in 0..6 {
++                w.full_tick();
++            }
++            for x in 0..SIZE {
++                for y in 5..8 {
++                    for z in 0..SIZE {
++                        let pos = BlockPos::new(x, y, z);
++                        let b = w.b();
++                        assert!(
++                            b.sim(&mut w.level, &mut w.ticks).dust_is_settled(pos),
++                            "seed {seed}, fast {fast}: {pos:?} {}",
++                            w.name(pos)
++                        );
++                        seen.push(w.get(pos));
++                    }
++                }
++            }
++        }
++        TEST.with(|t| t.set(None));
++        let powered = seen
++            .iter()
++            .filter(|s| {
++                let state = w.f.registry.state(**s).unwrap();
++                state.properties.get("power").is_some_and(|p| p != "0")
++            })
++            .count();
++        (seen, powered)
++    };
++    let mut powered = 0;
++    for seed in 1..=60 {
++        let ((vanilla, lit), (fast, _)) = (run(seed, false), run(seed, true));
++        powered += lit;
++        if let Some(i) = (0..vanilla.len()).find(|i| vanilla[*i] != fast[*i]) {
++            let w = world!();
++            let name = |s| {
++                let state = w.f.registry.state(s).unwrap();
++                format!("{} {:?}", state.name, state.properties)
++            };
++            panic!("seed {seed}, block {i}: {} | {}", name(vanilla[i]), name(fast[i]));
++        }
++    }
++    assert!(powered > 10_000, "the circuits carry power: {powered}");
++}
++/// A lever at the end of 15 dust: fewer blocks are touched than vanilla's way, and the last dust has its power.
++#[test]
++fn fast_dust_changes_a_line_once() {
++    use crate::level::redstone::fast::TEST;
++    for fast in [false, true] {
++        TEST.with(|t| t.set(Some(fast)));
++        let mut w = world!();
++        let (stone, dust, block, air) = (
++            w.id("stone", &[]),
++            w.id("redstone_wire", &[]),
++            w.id("redstone_block", &[]),
++            w.id("air", &[]),
++        );
++        for x in 0..17 {
++            w.set(BlockPos::new(x, 4, 0), stone);
++        }
++        for x in 1..16 {
++            w.set(BlockPos::new(x, 5, 0), dust);
++        }
++        w.set(BlockPos::new(0, 5, 0), block);
++        for x in 1..16 {
++            assert_eq!(w.prop(BlockPos::new(x, 5, 0), "power"), (16 - x).to_string());
++        }
++        w.set(BlockPos::new(0, 5, 0), air);
++        for x in 1..16 {
++            assert_eq!(w.prop(BlockPos::new(x, 5, 0), "power"), "0", "fast {fast}, {x}");
++        }
++        TEST.with(|t| t.set(None));
++    }
++}
++
+ /// `TripWireHookBlock.calculateState`, run when a hook is placed, scans
+ /// `for i in 1..42` along the hook's facing for a hook facing back, and ends
+ /// with `attached &= receiverPos > 1`: hooks attach from two to forty-one blocks
+diff --git a/crates/horizon-world/src/level/ticks.rs b/crates/horizon-world/src/level/ticks.rs
+index 569fcc1..42833f2 100644
+--- a/crates/horizon-world/src/level/ticks.rs
++++ b/crates/horizon-world/src/level/ticks.rs
+@@ -22,6 +22,8 @@ pub struct Ticks {
+     /// `Level.randValue`, the LCG behind `getBlockRandomPos`.
+     pub random_tick_value: i32,
+     pub(crate) updater: NeighborUpdater,
++    /// The dust walk under way (PCL Trio, `redstone/fast.rs`).
++    pub(crate) fast_dust: super::redstone::fast::FastDust,
+     /// `ComparatorBlockEntity.output` per comparator position (block-entity
+     /// state owned by the level; persist it with the chunk if desired).
+     pub comparator_outputs: FxHashMap<BlockPos, i32>,
+@@ -87,6 +89,7 @@ impl Ticks {
+             sub_tick: 0,
+             random_tick_value: random_tick_seed,
+             updater: NeighborUpdater::default(),
++            fast_dust: Default::default(),
+             comparator_outputs: Default::default(),
+             torch_toggles: Vec::new(),
+             moving_pistons: Vec::new(),

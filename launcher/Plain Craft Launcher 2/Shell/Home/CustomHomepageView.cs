@@ -128,7 +128,7 @@ internal sealed class CustomHomepageView : Border, IRefreshable
 
             if (next.Type == LocalFile)
             {
-                var path = Path.Combine(ModBase.exePath, "PCL", "Custom.xaml");
+                var path = Path.Combine(ModBase.exePath, "PCLTrio", "Custom.xaml");
                 var content = await Task.Run(() => ModBase.ReadFile(path));
                 if (IsCurrent(request)) LoadContent(content);
                 return;
@@ -595,7 +595,7 @@ internal sealed class CustomHomepageView : Border, IRefreshable
 
     private static string _GetHomepageLiveDirectory()
     {
-        return Path.Combine(ModBase.exePath, "PCL");
+        return Path.Combine(ModBase.exePath, "PCLTrio");
     }
 
     private static void _WriteHomepageLiveSupportMarker(string directory)

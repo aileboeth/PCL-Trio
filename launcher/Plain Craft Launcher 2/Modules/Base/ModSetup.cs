@@ -225,7 +225,7 @@ public class ModSetup
     public static void LaunchInstanceSelect(string value)
     {
         ModBase.Log("[Setup] 当前选择的 Minecraft 版本：" + value);
-        ModBase.WriteIni(ModFolder.mcFolderSelected + "PCL.ini", "Version", value);
+        ModBase.WriteIni(ModFolder.mcFolderSelected + "PCLTrio.ini", "Version", value);
     }
 
     public static void LaunchFolderSelect(string value)
@@ -499,7 +499,7 @@ public class ModSetup
         ModMain.frmMain.RefreshBrand();
         if (value == 3)
         {
-            try { ModMain.frmMain.LoadBrandImage(System.IO.Path.Combine(ModBase.exePath, "PCL", "Logo.png")); }
+            try { ModMain.frmMain.LoadBrandImage(System.IO.Path.Combine(ModBase.exePath, "PCLTrio", "Logo.png")); }
             catch (Exception ex) { ModBase.Log(ex, "显示标题栏图片失败", ModBase.LogLevel.Hint); }
         }
         NotifyAppearanceOptions();

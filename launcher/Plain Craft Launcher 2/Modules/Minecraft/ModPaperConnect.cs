@@ -376,9 +376,9 @@ internal static class ModPaperConnect
     private static IEnumerable<string> CandidateDirectories()
     {
         yield return InstallDirectory;
-        yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCLSE",
+        yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCLTrio",
             "EasyTier");
-        yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PCLSE",
+        yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PCLTrio",
             "EasyTier");
     }
 

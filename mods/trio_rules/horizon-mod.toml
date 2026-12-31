@@ -1,0 +1,11 @@
+id = "trio_rules"
+name = "Trio Rules"
+version = "0.1.0"
+description = "Small server rules from the CC9e: InventoryMending and ExperienceBottleConversion (/xpbottle)."
+api = "0.2"
+side = "server"
+capabilities = ["registries"]
+
+[wasm]
+sha512 = "a9dc332f4ae7e72e4535cf5a92868bb1a2c524ecc1a183bb59bfbdcf8ef6b8640883059da7492bca706b95fe6c76534a3ec3fefafea2103268e1a90eb9da7d3f"
+toolchain = "1.99.1 58cf8f9c35b355199727627d07ae34a4e2846d67"

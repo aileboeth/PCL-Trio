@@ -23,7 +23,7 @@
                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                             <TextBlock x:Name="TextUpdateName" Text="PCL SE 2.14.0" FontSize="20" FontWeight="SemiBold"
                                        Foreground="{DynamicResource SyText}" />
-                            <TextBlock x:Name="TextUpdateDesc" Text="by PCL Symbio" Margin="0,2,0,0" Foreground="{DynamicResource SyTextSecondary}" />
+                            <TextBlock x:Name="TextUpdateDesc" Text="by aileboeth" Margin="0,2,0,0" Foreground="{DynamicResource SyTextSecondary}" />
                         </StackPanel>
                         <local:SymbioButton Grid.Column="2" x:Name="BtnUpdate" Text="{DynamicResource Setup.Update.Install}" ColorType="Highlight"
                                             MinWidth="120" Height="32" Padding="16,0" VerticalAlignment="Center" Click="BtnUpdate_Click" />
@@ -51,6 +51,8 @@
                         <TextBlock x:Name="TextCurrentVersion" Text="PCL SE 2.13.4" Margin="0,2,0,0" Foreground="{DynamicResource SyTextSecondary}" />
                     </StackPanel>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <local:SymbioButton x:Name="BtnRepository" Text="{DynamicResource Setup.Update.Repository}" MinWidth="100" Height="32"
+                                            Padding="14,0" Margin="0,0,8,0" Click="BtnRepository_Click" />
                         <local:SymbioButton x:Name="BtnChangelog" Text="{DynamicResource Setup.Update.Changelog.View}" MinWidth="100" Height="32"
                                             Padding="14,0" Margin="0,0,8,0" Click="BtnChangelog_Click" />
                         <local:SymbioButton x:Name="BtnCheckAgain" Text="{DynamicResource Setup.Update.CheckAgain}" ColorType="Highlight" MinWidth="120"
@@ -79,14 +81,6 @@
                     <local:SelectOption Content="{DynamicResource Setup.Update.Auto.DownloadAndNotify}" ToolTip="{DynamicResource Setup.Update.Auto.DownloadAndNotify.ToolTip}" />
                     <local:SelectOption Content="{DynamicResource Setup.Update.Auto.NotifyOnly}" ToolTip="{DynamicResource Setup.Update.Auto.NotifyOnly.ToolTip}" />
                     <local:SelectOption Content="{DynamicResource Setup.Update.Auto.Disabled}" ToolTip="{DynamicResource Setup.Update.Auto.Disabled.ToolTip}" />
-                </local:SymbioSelect>
-            </local:SettingsCard>
-            <local:SettingsCard Icon="lucide/server" Header="{DynamicResource Setup.Update.Source.Title}" ActionWidth="260">
-                <local:SymbioSelect x:Name="ComboUpdateSource" Tag="UpdateSource" SelectionChanged="ComboUpdateSource_SelectionChanged">
-                    <local:SelectOption Content="{DynamicResource Setup.Update.Source.CnbFirst}" ToolTip="{DynamicResource Setup.Update.Source.CnbFirst.ToolTip}" />
-                    <local:SelectOption Content="{DynamicResource Setup.Update.Source.GitHubFirst}" ToolTip="{DynamicResource Setup.Update.Source.GitHubFirst.ToolTip}" />
-                    <local:SelectOption Content="{DynamicResource Setup.Update.Source.CnbOnly}" ToolTip="{DynamicResource Setup.Update.Source.CnbOnly.ToolTip}" />
-                    <local:SelectOption Content="{DynamicResource Setup.Update.Source.GitHubOnly}" ToolTip="{DynamicResource Setup.Update.Source.GitHubOnly.ToolTip}" />
                 </local:SymbioSelect>
             </local:SettingsCard>
 

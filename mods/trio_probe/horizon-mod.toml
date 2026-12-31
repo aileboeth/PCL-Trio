@@ -1,0 +1,11 @@
+id = "trio_probe"
+name = "Trio Probe"
+version = "0.1.0"
+description = "Test mod for the ARM64 server: Carpet's explosionNoBlockDamage rule and its command."
+api = "0.2"
+side = "server"
+capabilities = ["registries"]
+
+[wasm]
+sha512 = "8544757c7b06fc4c05f6c0c2919d1a4cf2bdefd118e8c6fa4eacce4be59f92265a5092dcea2473ddc9c4b31409e137f02afbc15ac62007e520722ab3ace264e1"
+toolchain = "1.99.1 58cf8f9c35b355199727627d07ae34a4e2846d67"

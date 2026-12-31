@@ -1,10 +1,10 @@
 {
-  "name": "Plain Craft Launcher Symbio Edition",
+  "name": "PCL Trio",
   "version": {
-    "base": "2.18.2",
+    "base": "0.1.0",
     "upstream": "2.12.1",
-    "suffix": "hotfix.2",
-    "code": 557
+    "suffix": "",
+    "code": 558
   },
   "licenses": [
     {

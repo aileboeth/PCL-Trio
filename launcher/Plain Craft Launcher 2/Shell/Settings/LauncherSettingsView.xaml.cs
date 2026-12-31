@@ -271,14 +271,14 @@ public partial class LauncherSettingsView
             foreach (var path in States.Game.Folders.Split('|'))
             {
                 var realPath = path.Split('>')[1];
-                Delete([Path.Combine(realPath, "PCL.ini")]);
+                Delete([Path.Combine(realPath, "PCLTrio.ini")]);
 
                 var versionsPath = Path.Combine(realPath, "versions");
                 if (!Directory.Exists(versionsPath)) continue;
                 
                 Delete(
                     Directory.EnumerateDirectories(versionsPath)
-                        .Select(p => Path.Combine(p, "PCL", "config.v1.yml"))
+                        .Select(p => Path.Combine(p, "PCLTrio", "config.v1.yml"))
                 );
             }
         }

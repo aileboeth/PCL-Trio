@@ -127,7 +127,7 @@ public partial class PageToolsSchematic
         try
         {
             if (string.IsNullOrEmpty(instance.Logo)) return "";
-            return instance.Logo.EndsWith(@"PCL\Logo.png") ? instance.PathInstance + @"PCL\Logo.png" : instance.Logo;
+            return instance.Logo.EndsWith(@"PCLTrio\Logo.png") ? instance.PathInstance + @"PCLTrio\Logo.png" : instance.Logo;
         }
         catch
         {

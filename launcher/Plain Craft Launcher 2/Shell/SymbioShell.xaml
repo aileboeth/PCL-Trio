@@ -48,7 +48,12 @@
                             <Grid>
                                 <Border x:Name="Light" CornerRadius="{StaticResource SyRadiusControl}" Background="{TemplateBinding Foreground}" Opacity="0" />
                                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                  Margin="{TemplateBinding Padding}" RecognizesAccessKey="True"/>
+                                                  Margin="{TemplateBinding Padding}" RecognizesAccessKey="True">
+                                <!-- 纯文字内容会套用全局 TextBlock 样式的黑色，这里改为沿用按钮自己的文字颜色。 -->
+                                <ContentPresenter.Resources>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource LaunchTextTypography}" />
+                                </ContentPresenter.Resources>
+                            </ContentPresenter>
                             </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -154,40 +159,13 @@
                     <Image x:Name="CustomBrandImage" Height="28" MaxWidth="160" Visibility="Collapsed" Stretch="Uniform" />
                     <Path x:Name="SeasonalLogo" Data="M 60.375 53.406 L 53.625 53.406 L 53.625 0.906 L 63.6 0.906 L 78.15 34.131 L 92.475 0.906 L 102.675 0.906 L 102.675 53.406 L 95.55 53.406 L 95.55 9.981 L 81.525 41.556 L 74.475 41.556 L 60.375 9.981 L 60.375 53.406 Z M 7.125 53.406 L 0 53.406 L 0 0.906 L 7.125 0.906 L 7.125 23.331 L 33 23.331 L 33 0.906 L 40.125 0.906 L 40.125 53.406 L 33 53.406 L 33 29.481 L 7.125 29.481 L 7.125 53.406 Z M 149.85 2.706 L 147.675 8.706 Q 145.35 7.581 142.913 6.906 Q 140.475 6.231 137.175 6.231 Q 132.375 6.231 128.588 8.706 Q 124.8 11.181 122.625 15.831 A 25.755 25.755 0 0 0 120.458 26.263 A 38.963 38.963 0 0 0 120.45 27.081 Q 120.45 33.381 122.588 38.106 Q 124.725 42.831 128.512 45.456 Q 132.3 48.081 137.175 48.081 Q 140.85 48.081 143.55 47.181 Q 146.25 46.281 148.8 44.856 L 150.975 50.781 Q 148.2 52.281 144.638 53.293 Q 141.075 54.306 136.35 54.306 Q 129.525 54.306 124.275 51.043 Q 119.025 47.781 116.1 41.743 A 31.603 31.603 0 0 1 113.201 28.922 A 45.601 45.601 0 0 1 113.175 27.381 Q 113.175 19.356 116.138 13.168 Q 119.1 6.981 124.538 3.493 Q 129.975 0.006 137.25 0.006 Q 141 0.006 144.075 0.718 Q 147.15 1.431 149.85 2.706 Z M 191.925 53.406 L 160.725 53.406 L 160.725 0.906 L 167.85 0.906 L 167.85 47.031 L 191.925 47.031 L 191.925 53.406 Z" Width="50" Height="22"
                           Fill="{DynamicResource SyText}" Stretch="Uniform" Visibility="Collapsed" />
-                    <TextBlock x:Name="BrandText" Text="PCL SE" Margin="12,0,0,0" VerticalAlignment="Center"
+                    <TextBlock x:Name="BrandText" Text="PCL Trio" Margin="12,0,0,0" VerticalAlignment="Center"
                                MaxWidth="200" TextTrimming="CharacterEllipsis" FontSize="{StaticResource SyFontCaption}" />
                     <Button x:Name="SeasonalHelp" Content="?" Margin="4,0,0,0" Style="{StaticResource SyButton}"
                             Visibility="Collapsed" Click="SeasonalHelp_Click" AutomationProperties.Name="帮助" />
                 </StackPanel>
 
-                <!-- Edition SelectorBar (home only) -->
-                <Grid x:Name="EditionHost" Grid.Column="1" HorizontalAlignment="Left" Margin="20,0,0,0"
-                      VerticalAlignment="Center">
-                    <Grid.RenderTransform>
-                        <TranslateTransform x:Name="EditionHostTranslation" />
-                    </Grid.RenderTransform>
-                    <StackPanel x:Name="EditionItems" Orientation="Horizontal" Height="36">
-                        <Button x:Name="JavaButton" Style="{StaticResource SySelectorItem}" Click="JavaButton_Click">
-                            <StackPanel Orientation="Horizontal">
-                                <svgIcon:SvgIcon Icon="lucide/coffee" Width="16" Height="16"
-                                                 IconBrush="{Binding Foreground, ElementName=JavaButton}" />
-                                <TextBlock x:Name="JavaText" Text="Java 版" Margin="8,0,0,0" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Button x:Name="BedrockButton" Style="{StaticResource SySelectorItem}" Margin="4,0,0,0"
-                                Click="BedrockButton_Click">
-                            <StackPanel Orientation="Horizontal">
-                                <svgIcon:SvgIcon Icon="lucide/box" Width="16" Height="16"
-                                                 IconBrush="{Binding Foreground, ElementName=BedrockButton}" />
-                                <TextBlock x:Name="BedrockText" Text="基岩版" Margin="8,0,0,0" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                    </StackPanel>
-                    <Border x:Name="EditionPill" Width="16" Height="3" CornerRadius="1.5"
-                            Background="{DynamicResource SyAccentFill}" IsHitTestVisible="False"
-                            HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="0,0,0,-1" />
-                </Grid>
-
+                <!-- Column 1 holds the navigation when it sits in the title bar (SymbioShell.Dock.cs) -->
                 <Button x:Name="AccountChip" Grid.Column="2" Style="{StaticResource SyAccountButton}"
                         VerticalAlignment="Center" Margin="0,0,16,0" Click="AccountChip_Click">
                     <StackPanel Orientation="Horizontal">
@@ -213,11 +191,15 @@
                     </StackPanel>
                 </Button>
 
-                <!-- Windows 11 caption buttons: full title-bar height, system Fluent glyphs (E921 minimize, E8BB close) -->
+                <!-- Windows 11 caption buttons: full title-bar height, system Fluent glyphs (E921 minimize, E922/E923 maximize/restore, E8BB close) -->
                 <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Stretch">
                     <Button x:Name="MinimizeButton" Style="{StaticResource SyCaptionButton}" ToolTip="最小化"
                             Click="MinimizeButton_Click">
                         <TextBlock Text="&#xE921;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" />
+                    </Button>
+                    <Button x:Name="MaximizeButton" Style="{StaticResource SyCaptionButton}" ToolTip="最大化"
+                            Click="MaximizeButton_Click">
+                        <TextBlock x:Name="MaximizeGlyph" Text="&#xE922;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" />
                     </Button>
                     <Button x:Name="CloseButton" Style="{StaticResource SyCaptionCloseButton}" ToolTip="关闭"
                             Click="CloseButton_Click">
@@ -267,7 +249,7 @@
                             <Grid x:Name="LeftBoard" VerticalAlignment="Top" />
                         </ScrollViewer>
                     </Grid>
-                    <Grid x:Name="HeroHost" Grid.Row="2" VerticalAlignment="Bottom"
+                    <Grid x:Name="HeroHost" Grid.Row="2" VerticalAlignment="Bottom" HorizontalAlignment="Left"
                           Margin="26,0,6,92" RenderTransformOrigin="0.5,1">
                         <Grid.RenderTransform>
                             <TransformGroup>
@@ -277,11 +259,8 @@
                         </Grid.RenderTransform>
                         <Border Style="{StaticResource SyElevationHost}" CacheMode="BitmapCache" />
                         <glass:GlassSurface x:Name="HeroSurface" Style="{StaticResource SyAcrylic}" Padding="18">
-                            <StackPanel x:Name="HeroContent">
-                                <StackPanel.RenderTransform>
-                                    <TranslateTransform x:Name="HeroContentTranslation" />
-                                </StackPanel.RenderTransform>
-                                <DockPanel Margin="0,-6,-6,6">
+                            <StackPanel>
+                                <DockPanel Margin="-10,-8,-6,12">
                                     <Button x:Name="AddWidget" DockPanel.Dock="Right" Style="{StaticResource SySubtleButton}"
                                             Padding="6,2" ToolTip="{DynamicResource Widgets.Edit}" Click="AddWidget_Click">
                                         <StackPanel Orientation="Horizontal">
@@ -289,10 +268,28 @@
                                             <TextBlock Margin="6,0,0,0" Text="{DynamicResource Widgets.Edit}" FontSize="12"/>
                                         </StackPanel>
                                     </Button>
-                                    <TextBlock x:Name="EditionBadgeText" Text="Java 版" VerticalAlignment="Center"
-                                               FontSize="{StaticResource SyFontCaption}" FontWeight="SemiBold"
-                                               Foreground="{DynamicResource SyAccentText}" />
+                                    <!-- Which game this card starts; outside HeroContent so it stays still while the card's content slides -->
+                                    <Grid x:Name="EditionHost" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <StackPanel x:Name="EditionItems" Orientation="Horizontal" Height="34">
+                                            <Button x:Name="JavaButton" Style="{StaticResource SySelectorItem}" Click="JavaButton_Click">
+                                                <TextBlock x:Name="JavaText" Text="Java 版" VerticalAlignment="Center" />
+                                            </Button>
+                                            <Button x:Name="BedrockButton" Style="{StaticResource SySelectorItem}" Click="BedrockButton_Click">
+                                                <TextBlock x:Name="BedrockText" Text="基岩版" VerticalAlignment="Center" />
+                                            </Button>
+                                            <Button x:Name="RustButton" Style="{StaticResource SySelectorItem}" Click="RustButton_Click">
+                                                <TextBlock x:Name="RustText" Text="Rust 版" VerticalAlignment="Center" />
+                                            </Button>
+                                        </StackPanel>
+                                        <Border x:Name="EditionPill" Width="16" Height="3" CornerRadius="1.5"
+                                                Background="{DynamicResource SyAccentFill}" IsHitTestVisible="False"
+                                                HorizontalAlignment="Left" VerticalAlignment="Bottom" />
+                                    </Grid>
                                 </DockPanel>
+                            <StackPanel x:Name="HeroContent">
+                                <StackPanel.RenderTransform>
+                                    <TranslateTransform x:Name="HeroContentTranslation" />
+                                </StackPanel.RenderTransform>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -367,6 +364,7 @@
                                     <local:TideProgressBar x:Name="LaunchProgressBar" Margin="0,8,0,0"
                                                            AutomationProperties.Name="{DynamicResource Bedrock.Launching.Progress}" />
                                 </StackPanel>
+                            </StackPanel>
                             </StackPanel>
                         </glass:GlassSurface>
                     </Grid>
@@ -477,34 +475,52 @@
                                         MouseMove="DockItems_MouseMove" MouseLeave="DockItems_MouseLeave">
                                 <Button x:Name="DockLaunch" Tag="0" Style="{StaticResource SyDockButton}"
                                         Click="DockButton_Click" AutomationProperties.Name="启动">
-                                    <svgIcon:SvgIcon Icon="lucide/rocket" Width="20" Height="20"
-                                                     IconBrush="{Binding Foreground, ElementName=DockLaunch}" />
+                                    <StackPanel Orientation="Horizontal">
+                                        <svgIcon:SvgIcon Icon="lucide/rocket" Width="20" Height="20"
+                                                         IconBrush="{Binding Foreground, ElementName=DockLaunch}" />
+                                        <TextBlock Text="启动" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" />
+                                    </StackPanel>
                                 </Button>
                                 <Button x:Name="DockDownload" Tag="1" Style="{StaticResource SyDockButton}"
                                         Click="DockButton_Click" AutomationProperties.Name="下载">
-                                    <svgIcon:SvgIcon Icon="lucide/download" Width="20" Height="20"
-                                                     IconBrush="{Binding Foreground, ElementName=DockDownload}" />
+                                    <StackPanel Orientation="Horizontal">
+                                        <svgIcon:SvgIcon Icon="lucide/download" Width="20" Height="20"
+                                                         IconBrush="{Binding Foreground, ElementName=DockDownload}" />
+                                        <TextBlock Text="下载" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" />
+                                    </StackPanel>
                                 </Button>
                                 <Button x:Name="DockLan" Tag="2" Style="{StaticResource SyDockButton}"
                                         Click="DockButton_Click" AutomationProperties.Name="联机">
-                                    <svgIcon:SvgIcon Icon="lucide/network" Width="20" Height="20"
-                                                     IconBrush="{Binding Foreground, ElementName=DockLan}" />
+                                    <StackPanel Orientation="Horizontal">
+                                        <svgIcon:SvgIcon Icon="lucide/network" Width="20" Height="20"
+                                                         IconBrush="{Binding Foreground, ElementName=DockLan}" />
+                                        <TextBlock Text="联机" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" />
+                                    </StackPanel>
                                 </Button>
                                 <Button x:Name="DockSkinLibrary" Tag="3" Style="{StaticResource SyDockButton}"
                                         Click="DockButton_Click" AutomationProperties.Name="皮肤库">
-                                    <svgIcon:SvgIcon Icon="lucide/shirt" Width="20" Height="20"
-                                                     IconBrush="{Binding Foreground, ElementName=DockSkinLibrary}" />
+                                    <StackPanel Orientation="Horizontal">
+                                        <svgIcon:SvgIcon Icon="lucide/shirt" Width="20" Height="20"
+                                                         IconBrush="{Binding Foreground, ElementName=DockSkinLibrary}" />
+                                        <TextBlock Text="皮肤库" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" />
+                                    </StackPanel>
                                 </Button>
                                 <Border Width="1" Height="24" Margin="6,0" Background="{DynamicResource SyDivider}" />
                                 <Button x:Name="DockSetup" Tag="4" Style="{StaticResource SyDockButton}"
                                         Click="DockButton_Click" AutomationProperties.Name="设置">
-                                    <svgIcon:SvgIcon Icon="lucide/settings" Width="20" Height="20"
-                                                     IconBrush="{Binding Foreground, ElementName=DockSetup}" />
+                                    <StackPanel Orientation="Horizontal">
+                                        <svgIcon:SvgIcon Icon="lucide/settings" Width="20" Height="20"
+                                                         IconBrush="{Binding Foreground, ElementName=DockSetup}" />
+                                        <TextBlock Text="设置" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" />
+                                    </StackPanel>
                                 </Button>
                                 <Button x:Name="DockTools" Tag="5" Style="{StaticResource SyDockButton}"
                                         Click="DockButton_Click" AutomationProperties.Name="更多">
-                                    <svgIcon:SvgIcon Icon="lucide/grid-2x2" Width="20" Height="20"
-                                                     IconBrush="{Binding Foreground, ElementName=DockTools}" />
+                                    <StackPanel Orientation="Horizontal">
+                                        <svgIcon:SvgIcon Icon="lucide/grid-2x2" Width="20" Height="20"
+                                                         IconBrush="{Binding Foreground, ElementName=DockTools}" />
+                                        <TextBlock Text="更多" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" />
+                                    </StackPanel>
                                 </Button>
                             </StackPanel>
                             <Border x:Name="DockIndicator" Width="16" Height="3" CornerRadius="1.5"

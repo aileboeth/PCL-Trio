@@ -33,8 +33,6 @@ internal static class OnlineServiceProbe
             FindSample: CurseForgeSample),
         new("Tools.Online.Bmcl", NetworkService.Default, "https://bmclapi2.bangbang93.com/mc/game/version_manifest.json",
             FindSample: _ => "https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/1.20.1-47.4.0/forge-1.20.1-47.4.0-installer.jar"),
-        new("Tools.Online.Cnb", NetworkService.Default, UpdatesCnbModel.ManifestUrl(UpdateManager.CnbRepo),
-            true, UpdatesCnbModel.ReadSampleUrl),
         new("Tools.Online.GitHub", NetworkService.Default,
             $"https://api.github.com/repos/{UpdateManager.GitHubOwner}/{UpdateManager.GitHubRepo}/releases/latest",
             true, UpdatesGitHubModel.ReadSampleUrl)

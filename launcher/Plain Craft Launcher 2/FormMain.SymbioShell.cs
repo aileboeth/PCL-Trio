@@ -39,6 +39,7 @@ public partial class FormMain
     internal IRefreshable? InlineHomepageRefresh =>
         ReferenceEquals(customHomepageHost, shell?.HomepageHost) ? customHomepage : null;
     internal bool BedrockMode { get; private set; }
+    internal bool RustMode { get; private set; }
 
     private bool IsBedrockShell => BedrockMode || pageCurrent.page == PageType.Bedrock ||
                                    pageCurrent.page == PageType.BedrockLibrary ||
@@ -48,8 +49,23 @@ public partial class FormMain
     private void SwitchEdition(bool bedrock)
     {
         BedrockMode = bedrock;
+        SetRustMode(false);
         if (bedrock) BedrockLaunchSession.Current.DetectBedrockInstallation();
         RefreshShell();
+    }
+
+    private void SwitchToRust()
+    {
+        BedrockMode = false;
+        SetRustMode(true);
+        RefreshShell();
+    }
+
+    private void SetRustMode(bool rust)
+    {
+        if (RustMode == rust) return;
+        RustMode = rust;
+        RustLaunchSession.Update(settings => settings with { Selected = rust });
     }
 
     internal void ImportBedrockPackage()
@@ -84,7 +100,8 @@ public partial class FormMain
 
     private void LaunchRecent(HomePlayHistory history)
     {
-        if (history.Bedrock)
+        if (history.Instance.StartsWith(RustLaunchSession.HistoryPrefix, StringComparison.Ordinal)) SwitchToRust();
+        else if (history.Bedrock)
         {
             SwitchEdition(true);
             if (!ModBedrockInstance.GetLocalVersions().Contains(history.Instance))
@@ -117,7 +134,11 @@ public partial class FormMain
 
     private void LaunchSelectedEdition()
     {
-        if (BedrockMode)
+        if (RustMode)
+        {
+            if (!RustLaunchSession.Launch()) PageChange(PageType.RustInstance);
+        }
+        else if (BedrockMode)
             BedrockLaunchSession.Current.RequestLaunch();
         else if (JavaLaunchSession.Action(!Config.Preference.Hide.PageDownload || ShellNavigation.RevealHidden) == JavaLaunchAction.Download)
             PageChange(PageType.Download, PageSubType.DownloadInstall);
@@ -233,7 +254,10 @@ public partial class FormMain
             RefreshShell();
         };
         view.EditionRequested += SwitchEdition;
-        view.HomeDetailsRequested += (_, _) => PageChange(PageType.LaunchLogs);
+        view.RustRequested += SwitchToRust;
+        RustMode = RustLaunchSession.Settings.Selected;
+        RustLaunchSession.Changed += RefreshShell;
+        view.HomeDetailsRequested += (_, _) => PageChange(RustMode ? PageType.RustInstance : PageType.LaunchLogs);
         view.CustomHomepageRequested += widget =>
         {
             homeContent ??= new HomeContentView();
@@ -241,6 +265,7 @@ public partial class FormMain
             PageChange(PageType.HomeContent);
         };
         view.MinimizeRequested += (_, args) => BtnTitleMin_Click(this, args);
+        view.MaximizeRequested += (_, _) => ToggleMaximized();
         view.CloseRequested += (_, args) => BtnTitleClose_Click(this, args);
         view.DragRequested += (_, _) => BeginNonModalDrag();
         view.BackRequested += (_, _) =>
@@ -267,10 +292,11 @@ public partial class FormMain
         view.RecentRequested += LaunchRecent;
         view.CancelRequested += (_, _) =>
         {
-            if (!BedrockMode) JavaLaunchSession.Cancel();
+            if (RustMode) RustLaunchSession.Cancel();
+            else if (!BedrockMode) JavaLaunchSession.Cancel();
         };
         view.SelectInstanceRequested += (_, _) =>
-            PageChange(IsBedrockShell ? PageType.BedrockInstanceSelect : PageType.InstanceSelect);
+            PageChange(RustMode ? PageType.RustInstance : IsBedrockShell ? PageType.BedrockInstanceSelect : PageType.InstanceSelect);
         view.InstanceSettingsRequested += (_, _) => OpenShellInstanceSettings();
         view.AccountRequested += (_, _) => ShowAccountPage();
 
@@ -314,6 +340,11 @@ public partial class FormMain
 
     private void OpenShellInstanceSettings()
     {
+        if (RustMode)
+        {
+            PageChange(PageType.RustInstance);
+            return;
+        }
         if (!IsBedrockShell)
         {
             var instance = ModInstanceList.McMcInstanceSelected;
@@ -486,6 +517,7 @@ public partial class FormMain
             ShowSidebar = !isSkinLibrary && !shellAccountPageOpen,
             SidebarWidth = sidebarWidth,
             IsBedrock = isBedrock,
+            IsRust = RustMode,
             AccountName = accountName,
             AccountDetail = accountDetail,
             AccountAvatar = accountAvatar,
@@ -561,12 +593,13 @@ public partial class FormMain
         };
     }
 
-    /// <summary>Applies the dock placement setting (0 = bottom, 1 = detached, 2 = top).</summary>
+    /// <summary>Applies the dock placement setting (0 = bottom, 1 = detached, 2 = top, 3 = title bar).</summary>
     internal void ApplyDockPlacement(int placement)
     {
         if (shell is null) return;
         shell.DockDetached = IsDetachedDock(placement);
         shell.DockAtTop = placement == 2;
+        shell.DockInTitleBar = placement == 3;
         UpdateWindowShape();
     }
 
@@ -658,7 +691,10 @@ public partial class FormMain
         }
 
         var profile = ModProfile.selectedProfile;
-        if (profile is null) return ("未登录", "Java 版", null, "");
+        if (profile is null) return ("未登录", RustMode ? "Rust 版 · 仅单人" : "Java 版", null, "");
+        if (RustMode) // 和 Java 版共用同一个账号
+            return (profile.Username, RustLaunchSession.IsOnline ? "Rust 版 · 正版" : "Rust 版 · 仅单人", SymbioAvatars.Java(profile),
+                $"{profile.Type}:{profile.Server}:{profile.Uuid}");
         var kind = profile.Type switch
         {
             ModLaunch.McLoginType.Ms => "正版",
@@ -672,6 +708,14 @@ public partial class FormMain
 
     private (bool HasInstance, string Name, string Description, ImageSource? Icon) ResolveShellInstance(bool isBedrock)
     {
+        if (RustMode)
+        {
+            var installation = RustLaunchSession.Resolve();
+            return (true, RustLaunchSession.InstanceName,
+                installation.IsReady ? "Horizon" : RustLaunchSession.NeedsInstall(RustLaunchSession.Settings, installation) ? "还没有安装"
+                : installation.Client is null ? "没有找到客户端" : "还没有准备游戏资源",
+                SymbioAvatars.Load(Path.Combine(ModBase.pathImage, "Blocks", "Anvil.png")));
+        }
         if (isBedrock)
         {
             var game = ModBedrockInstance.GetSelectedInstance();
@@ -723,6 +767,14 @@ public partial class FormMain
 
     private (bool CanLaunch, string Text, bool IsLaunching, bool CanCancel, string Status, double? Progress) ResolveShellLaunch(bool isBedrock)
     {
+        if (RustMode)
+        {
+            if (RustLaunchSession.IsLaunching)
+                return (false, "启动 Rust 版", true, true, RustLaunchSession.Stage, RustLaunchSession.Progress);
+            var rust = RustLaunchSession.Resolve();
+            return (!RustLaunchSession.IsRunning && !AccountSignIn.IsActive, RustLaunchSession.IsRunning ? "正在运行"
+                : !rust.IsReady && RustLaunchSession.NeedsInstall(RustLaunchSession.Settings, rust) ? "安装 Rust 版" : "启动 Rust 版", false, false, "", null);
+        }
         if (isBedrock)
         {
             var session = BedrockLaunchSession.Current;
@@ -802,7 +854,6 @@ public partial class FormMain
     /// </summary>
     private void BeginNonModalDrag()
     {
-        if (WindowState == WindowState.Maximized) return;
         if (Mouse.LeftButton != MouseButtonState.Pressed) return;
         if (PresentationSource.FromVisual(this) is not System.Windows.Interop.HwndSource source) return;
 

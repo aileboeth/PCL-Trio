@@ -81,7 +81,7 @@ public static class ModJarInJarCache
             {
                 store = new _Store
                 {
-                    CachePath = Path.Combine(key, "PCL", "JarInJar.bin")
+                    CachePath = Path.Combine(key, "PCLTrio", "JarInJar.bin")
                 };
                 _stores[key] = store;
             }

@@ -33,8 +33,8 @@ internal static class LauncherBackground
         try
         {
             // 获取可用的图片文件
-            Directory.CreateDirectory(ModBase.exePath + @"PCL\Pictures\");
-            var pic = ModBase.EnumerateFiles(ModBase.exePath + @"PCL\Pictures\").Where(file =>
+            Directory.CreateDirectory(ModBase.exePath + @"PCLTrio\Pictures\");
+            var pic = ModBase.EnumerateFiles(ModBase.exePath + @"PCLTrio\Pictures\").Where(file =>
                     !(file.Extension.Equals(".ini", StringComparison.OrdinalIgnoreCase) ||
                       file.Extension.Equals(".db", StringComparison.OrdinalIgnoreCase))).Select(file => file.FullName)
                 .ToList();

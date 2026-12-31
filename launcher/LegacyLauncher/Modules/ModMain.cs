@@ -1130,7 +1130,7 @@ public static class ModMain
             try
             {
                 ModBase.Log("[System] 开始清理任务缓存文件夹");
-                ModBase.DeleteDirectory(Path.Combine(SystemPaths.DriveLetter, "ProgramData", "PCL", "TaskTemp"));
+                ModBase.DeleteDirectory(Path.Combine(SystemPaths.DriveLetter, "ProgramData", "PCLTrio", "TaskTemp"));
                 ModBase.DeleteDirectory($@"{ModBase.pathTemp}TaskTemp\");
                 ModBase.Log("[System] 已清理任务缓存文件夹");
             }
@@ -1178,7 +1178,7 @@ public static class ModMain
 
         // 使用备用路径
         resultFolder =
-            Path.Combine(SystemPaths.DriveLetter, "ProgramData", "PCL", "TaskTemp", $"{ModBase.GetUuid()}-{RandomUtils.NextInt(0, 1000000)}");
+            Path.Combine(SystemPaths.DriveLetter, "ProgramData", "PCLTrio", "TaskTemp", $"{ModBase.GetUuid()}-{RandomUtils.NextInt(0, 1000000)}");
         Directory.CreateDirectory(resultFolder);
         ModBase.CheckPermission(resultFolder);
         return resultFolder;

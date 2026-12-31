@@ -272,6 +272,9 @@ internal static partial class LegacyLauncherSwitch
 
     private static (double Left, double Top, double Width, double Height, WindowState State) CaptureBounds(Window window)
     {
+        // 经典界面不支持最大化，用还原后的大小交接。
+        if (window.WindowState == WindowState.Maximized && window.RestoreBounds is { IsEmpty: false } restore)
+            return (restore.Left, restore.Top, restore.Width, restore.Height, WindowState.Normal);
         var width = window.ActualWidth > 0 ? window.ActualWidth : window.Width;
         var height = window.ActualHeight > 0 ? window.ActualHeight : window.Height;
         return (window.Left, window.Top, width, height, window.WindowState);

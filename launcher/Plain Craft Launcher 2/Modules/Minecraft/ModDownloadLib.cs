@@ -3628,11 +3628,11 @@ public static class ModDownloadLib
                 if (Config.Download.AutoSelectInstance)
                 {
                     var versionName = loader.name;
-                    ModBase.WriteIni(ModFolder.mcFolderSelected + "PCL.ini", "Version",
+                    ModBase.WriteIni(ModFolder.mcFolderSelected + "PCLTrio.ini", "Version",
                         versionName.Remove(versionName.Length - 3, 3));
                 }
 
-                ModBase.WriteIni(ModFolder.mcFolderSelected + "PCL.ini", "InstanceCache",
+                ModBase.WriteIni(ModFolder.mcFolderSelected + "PCLTrio.ini", "InstanceCache",
                     ""); // 清空缓存（合并安装会先生成文件夹，这会在刷新时误判为可以使用缓存）
                 ModBase.DeleteDirectory($"{combo.input}PCLInstallBackups\\");
                 HintService.Hint($"{loader.name}{Lang.Text("Common.Status.Success")}",

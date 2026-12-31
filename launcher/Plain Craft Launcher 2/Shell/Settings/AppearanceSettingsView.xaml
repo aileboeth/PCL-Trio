@@ -151,8 +151,9 @@
                                     Description="{DynamicResource Setup.Ui.Dock.Placement.Description}" ActionWidth="220">
                     <local:SymbioSelect x:Name="ComboDockPlacement" SelectionChanged="ComboDockPlacement_SelectionChanged">
                         <local:SelectOption Content="{DynamicResource Setup.Ui.Dock.Placement.Inside}" />
-                        <local:SelectOption Content="{DynamicResource Setup.Ui.Dock.Placement.Detached}" IsSelected="True" />
+                        <local:SelectOption Content="{DynamicResource Setup.Ui.Dock.Placement.Detached}" />
                         <local:SelectOption Content="{DynamicResource Setup.Ui.Dock.Placement.Top}" />
+                        <local:SelectOption Content="{DynamicResource Setup.Ui.Dock.Placement.TitleBar}" IsSelected="True" />
                     </local:SymbioSelect>
                 </local:SettingsCard>
                 <local:SettingsCard Icon="lucide/image" Header="{DynamicResource Setup.Ui.Basic.ShowLogo}">

@@ -53,7 +53,7 @@ public partial class InstanceOverviewView
         PanBack.ScrollToHome();
 
         // 更新设置
-        ItemDisplayLogoCustom.Tag = @"PCL\Logo.png";
+        ItemDisplayLogoCustom.Tag = @"PCLTrio\Logo.png";
         Reload();
 
         // 非重复加载部分
@@ -95,8 +95,8 @@ public partial class InstanceOverviewView
         if (logoCustom)
             foreach (SelectOption Selection in ComboDisplayLogo.Items)
                 if (Equals(Selection.Tag, logo) ||
-                    (Equals(Selection.Tag, @"PCL\Logo.png") &&
-                     logo.EndsWith(@"PCL\Logo.png")))
+                    (Equals(Selection.Tag, @"PCLTrio\Logo.png") &&
+                     logo.EndsWith(@"PCLTrio\Logo.png")))
                 {
                     ComboDisplayLogo.SelectedItem = Selection;
                     break;
@@ -246,7 +246,7 @@ public partial class InstanceOverviewView
                 InstanceWorkspace.Current.displayType = (McInstanceCardType)States.Instance.CardType[InstanceWorkspace.Current.PathInstance];
                 ModMain.frmInstanceLeft.RefreshModDisabled();
 
-                ModBase.WriteIni(ModFolder.mcFolderSelected + "PCL.ini", "InstanceCache", ""); // 要求刷新缓存
+                ModBase.WriteIni(ModFolder.mcFolderSelected + "PCLTrio.ini", "InstanceCache", ""); // 要求刷新缓存
                 ModLoader.LoaderFolderRun(ModInstanceList.mcInstanceListLoader, ModFolder.mcFolderSelected,
                     ModLoader.LoaderFolderRunType.ForceRun, 1, @"versions\");
             }
@@ -280,7 +280,7 @@ public partial class InstanceOverviewView
 
                 States.Instance.CardType[InstanceWorkspace.Current.PathInstance] =
                     (int)McInstanceCardType.Hidden;
-                ModBase.WriteIni(ModFolder.mcFolderSelected + "PCL.ini", "InstanceCache", ""); // 要求刷新缓存
+                ModBase.WriteIni(ModFolder.mcFolderSelected + "PCLTrio.ini", "InstanceCache", ""); // 要求刷新缓存
                 ModLoader.LoaderFolderRun(ModInstanceList.mcInstanceListLoader, ModFolder.mcFolderSelected,
                     ModLoader.LoaderFolderRunType.ForceRun, 1, @"versions\");
             }
@@ -387,12 +387,12 @@ public partial class InstanceOverviewView
             }
 
             // 替换实例设置文件中的路径
-            if (File.Exists(Path.Combine(newPath, "PCL", "Setup.ini")))
-                ModBase.WriteFile(Path.Combine(newPath, "PCL", "Setup.ini"),
-                    ModBase.ReadFile(Path.Combine(newPath, "PCL", "Setup.ini")).Replace(oldPath, newPath));
+            if (File.Exists(Path.Combine(newPath, "PCLTrio", "Setup.ini")))
+                ModBase.WriteFile(Path.Combine(newPath, "PCLTrio", "Setup.ini"),
+                    ModBase.ReadFile(Path.Combine(newPath, "PCLTrio", "Setup.ini")).Replace(oldPath, newPath));
             // 更改已选中的实例
-            if ((ModBase.ReadIni(ModFolder.mcFolderSelected + "PCL.ini", "Version") ?? "") == (oldName ?? ""))
-                ModBase.WriteIni(ModFolder.mcFolderSelected + "PCL.ini", "Version", newName);
+            if ((ModBase.ReadIni(ModFolder.mcFolderSelected + "PCLTrio.ini", "Version") ?? "") == (oldName ?? ""))
+                ModBase.WriteIni(ModFolder.mcFolderSelected + "PCLTrio.ini", "Version", newName);
             // 写入实例 Json，并删除旧的 Json
             try
             {
@@ -411,7 +411,7 @@ public partial class InstanceOverviewView
             InstanceWorkspace.Current = new McInstance(newName).Load();
             if (ModInstanceList.McMcInstanceSelected is not null &&
                 ModInstanceList.McMcInstanceSelected.Equals(InstanceWorkspace.Current))
-                ModBase.WriteIni(ModFolder.mcFolderSelected + "PCL.ini", "Version", newName);
+                ModBase.WriteIni(ModFolder.mcFolderSelected + "PCLTrio.ini", "Version", newName);
             Reload();
             ModLoader.LoaderFolderRun(ModInstanceList.mcInstanceListLoader, ModFolder.mcFolderSelected,
                 ModLoader.LoaderFolderRunType.ForceRun, 1, @"versions\");
@@ -443,11 +443,11 @@ public partial class InstanceOverviewView
                     return;
                 }
 
-                ModBase.CopyFile(fileName, InstanceWorkspace.Current.PathInstance + @"PCL\Logo.png");
+                ModBase.CopyFile(fileName, InstanceWorkspace.Current.PathInstance + @"PCLTrio\Logo.png");
             }
             else
             {
-                File.Delete(InstanceWorkspace.Current.PathInstance + @"PCL\Logo.png");
+                File.Delete(InstanceWorkspace.Current.PathInstance + @"PCLTrio\Logo.png");
             }
         }
         catch (Exception ex)
@@ -466,7 +466,7 @@ public partial class InstanceOverviewView
             States.Instance.LogoPath[InstanceWorkspace.Current.PathInstance] = newLogo;
             States.Instance.IsLogoCustom[InstanceWorkspace.Current.PathInstance] = !string.IsNullOrEmpty(newLogo);
             // 刷新显示
-            ModBase.WriteIni(ModFolder.mcFolderSelected + "PCL.ini", "InstanceCache", ""); // 要求刷新缓存
+            ModBase.WriteIni(ModFolder.mcFolderSelected + "PCLTrio.ini", "InstanceCache", ""); // 要求刷新缓存
             InstanceWorkspace.Current = new McInstance(InstanceWorkspace.Current.Name).Load();
             Reload();
             ModLoader.LoaderFolderRun(ModInstanceList.mcInstanceListLoader, ModFolder.mcFolderSelected,

@@ -29,7 +29,7 @@ public sealed class WorldGenRuntime
         AutomaticDecompression = DecompressionMethods.All
     })
     { Timeout = TimeSpan.FromSeconds(25) };
-    static readonly string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCL Symbio Edition");
+    static readonly string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCL Trio");
     public static IEnumerable<string> Versions => Index.Value.Versions.Keys;
     public string VersionId { get; }
     public long Seed { get; }

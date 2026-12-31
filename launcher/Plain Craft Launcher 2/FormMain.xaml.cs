@@ -59,7 +59,7 @@ public partial class FormMain
                 changelog = Lang.Text("Main.UpdateLog.Builtin");
             if (ModMain.MyMsgBoxMarkdown(changelog,
                     Lang.Text("Main.UpdateLog.Title", ModBase.versionBranchName, ModBase.versionBaseName), Lang.Text("Common.Action.Confirm"), Lang.Text("Main.UpdateLog.FullChangelog")) ==
-                2) ModBase.OpenWebsite("https://github.com/Hydrogen-Peroxide/PCL-Symbio-Edition");
+                2) ModBase.OpenWebsite("https://github.com/aileboeth/PCL-Trio");
         }, "UpdateLog Output");
     }
 
@@ -129,8 +129,12 @@ public partial class FormMain
         InitializeWindowMotion();
         try
         {
-            Height = States.UI.WindowHeight;
-            Width = States.UI.WindowWidth;
+            var (width, height) = (States.UI.WindowWidth, States.UI.WindowHeight);
+            // 旧的默认大小装不下大部分页面；没有手动改过的窗口改用新的默认大小。
+            if (width == 900 && height == 550) (width, height) = (1240, 800);
+            var work = SystemParameters.WorkArea;
+            Height = Math.Max(MinHeight, Math.Min(height, work.Height));
+            Width = Math.Max(MinWidth, Math.Min(width, work.Width));
         }
         catch (Exception ex) // 修复 #2019
         {
@@ -220,6 +224,7 @@ public partial class FormMain
         {
             ModAnimation.EndStartupGate();
             isWindowLoadFinished = true;
+            if (States.UI.WindowMaximized && !Config.Preference.LockWindowSize) WindowState = WindowState.Maximized;
             if (Config.Preference.UseLegacyShell && Application.Current.MainWindow == this)
                 LegacyLauncherSwitch.TrySwitchToLegacy(this, isStartup: true);
             ModBase.Log($"[System] DPI：{ModBase.dpi}，系统版本：{Environment.OSVersion.VersionString}，PCL 位置：{Basics.ExecutablePath}");
@@ -248,7 +253,7 @@ public partial class FormMain
                         $"{hint}{"\r\n"}{"\r\n"}{Lang.Text("Main.SpecialVersion.HideHintNotice")}",
                         Lang.Text("Main.SpecialVersion.Title"), Lang.Text("Main.SpecialVersion.IUnderstand"), Lang.Text("Main.SpecialVersion.OpenDownloadPageAndExit"), isWarn: true, button2Action: () =>
                         {
-                            ModBase.OpenWebsite("https://github.com/Hydrogen-Peroxide/PCL-Symbio-Edition");
+                            ModBase.OpenWebsite("https://github.com/aileboeth/PCL-Trio");
                             EndProgram(false);
                         });
                 }
@@ -467,7 +472,7 @@ public partial class FormMain
             if (!isLogShown)
             {
                 ModBase.FeedbackInfo();
-                ModBase.Log("请在 https://github.com/Hydrogen-Peroxide/PCL-Symbio-Edition 提交错误报告，以便于解决此问题！（这也有可能是原版 PCL 的问题）");
+                ModBase.Log("请在 https://github.com/aileboeth/PCL-Trio 提交错误报告，以便于解决此问题！（这也有可能是原版 PCL 的问题）");
                 isLogShown = true;
                 ModBase.ShellOnly(LogWrapper.CurrentLogger.CurrentLogFiles.Last());
             }
@@ -502,14 +507,56 @@ public partial class FormMain
 
     private void FormMain_SizeChanged(object? sender = null, EventArgs? e = null)
     {
-        if (isSizeSaveable)
+        if (isSizeSaveable && WindowState == WindowState.Normal)
         {
             States.UI.WindowHeight = Height;
             States.UI.WindowWidth = Width;
         }
+    }
 
-        if (WindowState == WindowState.Maximized)
-            WindowState = WindowState.Normal; // 修复 #1938
+    private bool isMaximized;
+
+    internal void ToggleMaximized()
+    {
+        if (ResizeMode != ResizeMode.CanResize) return; // 锁定了窗口大小
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    }
+
+    private void ApplyMaximized(bool maximized)
+    {
+        isMaximized = maximized;
+        if (isSizeSaveable) States.UI.WindowMaximized = maximized;
+        // 最大化后窗口铺满工作区：去掉四周留给拖动边框的空隙和圆角，让右上角的按钮一直点到屏幕边缘。
+        PanBack.Margin = new Thickness(maximized ? 0 : 8);
+        RectForm.RadiusX = RectForm.RadiusY = maximized ? 0 : 8;
+        System.Windows.Shell.WindowChrome.GetWindowChrome(this).ResizeBorderThickness = new Thickness(maximized ? 0 : 12);
+        shell?.SetMaximized(maximized);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MinMaxInfo { public System.Drawing.Point Reserved, MaxSize, MaxPosition, MinTrackSize, MaxTrackSize; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo { public int Size; public NativeRect Monitor, Work; public uint Flags; }
+
+    [DllImport("user32.dll")]
+    private static extern nint MonitorFromWindow(nint hwnd, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
+
+    /// <summary>无边框窗口默认会最大化到整个屏幕并盖住任务栏，这里改成只占工作区。</summary>
+    private static void LimitMaximizedSize(nint hwnd, nint lParam)
+    {
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (!GetMonitorInfo(MonitorFromWindow(hwnd, 2), ref info)) return;
+        var limits = Marshal.PtrToStructure<MinMaxInfo>(lParam);
+        limits.MaxPosition = new System.Drawing.Point(info.Work.Left - info.Monitor.Left, info.Work.Top - info.Monitor.Top);
+        limits.MaxSize = new System.Drawing.Point(info.Work.Right - info.Work.Left, info.Work.Bottom - info.Work.Top);
+        Marshal.StructureToPtr(limits, lParam, false);
     }
 
     private void PanBack_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -536,11 +583,14 @@ public partial class FormMain
     public void AddResizer()
     {
         ResizeMode = ResizeMode.CanResize;
+        shell?.SetMaximizeAvailable(true);
     }
 
     public void RemoveResizer()
     {
+        if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
         ResizeMode = ResizeMode.CanMinimize;
+        shell?.SetMaximizeAvailable(false);
     }
 
     // 按键事件
@@ -918,11 +968,11 @@ public partial class FormMain
             if (extension == "xaml")
             {
                 ModBase.Log("[System] 文件后缀为 XAML，作为主页加载");
-                if (File.Exists(ModBase.exePath + @"PCL\Custom.xaml"))
+                if (File.Exists(ModBase.exePath + @"PCLTrio\Custom.xaml"))
                     if (ModMain.MyMsgBox(Lang.Text("Main.FileDrag.HomepageExists"), Lang.Text("Main.FileDrag.OverwriteTitle"), Lang.Text("Common.Action.Overwrite"), Lang.Text("Common.Action.Cancel")) == 2)
                         return;
 
-                ModBase.CopyFile(filePath, ModBase.exePath + @"PCL\Custom.xaml");
+                ModBase.CopyFile(filePath, ModBase.exePath + @"PCLTrio\Custom.xaml");
                 ModBase.RunInUi(() =>
                 {
                     Config.Preference.Homepage.Type = 1;
@@ -1147,6 +1197,10 @@ public partial class FormMain
             ShowWindowToTop();
             handled = true;
         }
+        else if (msg == 0x24) // WM_GETMINMAXINFO
+        {
+            LimitMaximizedSize(hwnd, lParam);
+        }
         else if (msg == 26) // WM_SETTINGCHANGE
         {
             if (Marshal.PtrToStringAuto(lParam) == "ImmersiveColorSet")
@@ -1215,7 +1269,7 @@ public partial class FormMain
             // 这一坨乱七八糟的，别改，改了指不定就炸了，自己电脑还复现不出来
             Visibility = Visibility.Visible;
             ShowInTaskbar = true;
-            WindowState = WindowState.Normal;
+            if (WindowState == WindowState.Minimized) WindowState = isMaximized ? WindowState.Maximized : WindowState.Normal;
             Hidden = false;
             Topmost = true; // 偶尔 SetForegroundWindow 失效
             Topmost = false;
@@ -1244,7 +1298,9 @@ public partial class FormMain
                 break;
             }
             case WindowState.Normal:
+            case WindowState.Maximized:
             {
+                ApplyMaximized(WindowState == WindowState.Maximized);
                 ModVideoBack.isMinimized = false;
                 ModVideoBack.VideoPlay();
                 break;
@@ -1341,6 +1397,7 @@ public partial class FormMain
         HomeContent = 18,
         BedrockLibrary = 19,
         LaunchLogs = 20,
+        RustInstance = 21,
     }
 
     /// <summary>
@@ -1434,6 +1491,7 @@ public partial class FormMain
             case PageType.LaunchLogs: return Lang.Text("Launch.Right.Log.Title");
             case PageType.HomeContent: return "主页内容与启动日志";
             case PageType.BedrockLibrary: return "基岩版管理";
+            case PageType.RustInstance: return "Rust 版设置";
             case PageType.InstanceSelect:
             {
                 return Lang.Text("Main.Title.InstanceSelect");
@@ -1775,6 +1833,9 @@ public partial class FormMain
                 }
                 case PageType.LaunchLogs:
                     PageChangeAnim(null, new InstanceLogsView(IsBedrockShell, true));
+                    break;
+                case PageType.RustInstance:
+                    PageChangeAnim(null, new RustInstanceView());
                     break;
                 case PageType.HomeContent:
                 {

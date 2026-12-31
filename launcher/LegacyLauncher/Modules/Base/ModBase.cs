@@ -109,14 +109,14 @@ public static class ModBase
     ///     AppData 中的 PCL 文件夹路径，以 \ 结尾。
     /// </summary>
     public static string pathAppdata = GetLegacyAppDataPath("legacy-pcl",
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PCL")) + @"\";
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PCLTrio")) + @"\";
 
     /// <summary>
     ///     AppData 中的 PCL SE 配置文件夹路径，以 \ 结尾。
     /// </summary>
     public static string pathAppdataConfig = GetLegacyAppDataPath("legacy-shared",
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            versionBranchName == "Debug" ? ".pclsedebug" : ".pclse")) + @"\";
+            versionBranchName == "Debug" ? ".pcltriodebug" : ".pcltrio")) + @"\";
 
     private static string GetLegacyAppDataPath(string isolatedName, string fallback)
     {
@@ -2472,13 +2472,13 @@ public static class ModBase
 
     private static string GetPureASCIIDir()
     {
-        if (exePath.IsASCII()) return exePath + @"PCL\";
+        if (exePath.IsASCII()) return exePath + @"PCLTrio\";
 
         if (pathAppdata.IsASCII()) return pathAppdata;
 
         if (pathTemp.IsASCII()) return pathTemp;
 
-        return Path.Combine(SystemPaths.DriveLetter, "ProgramData", "PCL");
+        return Path.Combine(SystemPaths.DriveLetter, "ProgramData", "PCLTrio");
     }
 
     /// <summary>
@@ -3680,8 +3680,8 @@ public static class ModBase
                                  Lang.Text("Setup.Feedback.Reminder.Title"),
                                  Lang.Text("Common.Action.OpenFolder"),
                                  Lang.Text("Setup.Feedback.Reminder.NotNeeded")) ==
-                             1)) OpenExplorer(exePath + @"PCL\Log\");
-        OpenWebsite("https://github.com/Hydrogen-Peroxide/PCL-Symbio-Edition");
+                             1)) OpenExplorer(exePath + @"PCLTrio\Log\");
+        OpenWebsite("https://github.com/aileboeth/PCL-Trio");
     }
 
     public static bool CanFeedback(bool showHint)

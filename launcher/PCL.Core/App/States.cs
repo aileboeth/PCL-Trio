@@ -188,12 +188,15 @@ public static partial class States
         /// <summary>
         /// 窗口高度。
         /// </summary>
-        [ConfigItem<double>("WindowHeight", 550, ConfigSource.Local)] public partial double WindowHeight { get; set; }
+        [ConfigItem<double>("WindowHeight", 800, ConfigSource.Local)] public partial double WindowHeight { get; set; }
 
         /// <summary>
         /// 窗口宽度。
         /// </summary>
-        [ConfigItem<double>("WindowWidth", 900, ConfigSource.Local)] public partial double WindowWidth { get; set; }
+        [ConfigItem<double>("WindowWidth", 1240, ConfigSource.Local)] public partial double WindowWidth { get; set; }
+
+        /// <summary>上次关闭时窗口是否最大化。</summary>
+        [ConfigItem<bool>("WindowMaximized", false, ConfigSource.Local)] public partial bool WindowMaximized { get; set; }
 
         /// <summary>是否显示启动日志卡片（Java 版启动页 / 基岩版启动页共用）。</summary>
         [ConfigItem<bool>("UiShowLaunchLog", true)] public partial bool ShowLaunchLog { get; set; }
@@ -237,7 +240,7 @@ public static partial class States
         /// <summary>
         /// 是否不再提示 SE 版本说明。
         /// </summary>
-        [ConfigItem<bool>("SeVersionNoticeDisabled", false)] public partial bool SeVersionNoticeDisabled { get; set; }
+        [ConfigItem<bool>("SeVersionNoticeDisabled", true)] public partial bool SeVersionNoticeDisabled { get; set; }
 
         /// <summary>
         /// 启动器打开次数。

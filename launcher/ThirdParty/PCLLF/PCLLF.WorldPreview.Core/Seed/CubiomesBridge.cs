@@ -18,7 +18,7 @@ internal static partial class CubiomesBridge
         using var stream = typeof(CubiomesBridge).Assembly.GetManifestResourceStream(Library + ".dll")!;
         var hash = SHA256.HashData(stream);
         string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "PCL Symbio Edition", "Native", Convert.ToHexString(hash));
+            "PCL Trio", "Native", Convert.ToHexString(hash));
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, Library + ".dll");
         if (!File.Exists(path))

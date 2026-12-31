@@ -73,7 +73,7 @@ public sealed partial class WidgetBoard
             caption.Children.Add(meters);
             caption.Children.Add(date);
             WorldCover? shown = null;
-            bool CanPlay() => !editing && !state.IsBedrock && !state.IsLaunching && state.CanLaunch &&
+            bool CanPlay() => !editing && state.Edition == 0 && !state.IsLaunching && state.CanLaunch &&
                 currentWorld is { QuickPlay: true, Info: not null } &&
                 worldKey == ModInstanceList.McMcInstanceSelected?.PathInstance;
             void PlayWorld()
@@ -206,8 +206,8 @@ public sealed partial class WidgetBoard
     private void RefreshWorld()
     {
         var bedrock = state.IsBedrock;
-        var instance = bedrock ? null : ModInstanceList.McMcInstanceSelected;
-        var key = bedrock ? "bedrock:" + Config.Launch.BedrockSelectedVersion + "|" + ModBedrockInstance.SelectedVersionId :
+        var instance = state.Edition == 0 ? ModInstanceList.McMcInstanceSelected : null;
+        var key = state.IsRust ? "rust" : bedrock ? "bedrock:" + Config.Launch.BedrockSelectedVersion + "|" + ModBedrockInstance.SelectedVersionId :
             instance?.PathInstance;
         if (worldKey == key && (worldRequest != null || DateTime.UtcNow < nextWorldRefresh)) return;
         if (worldKey != key) currentWorld = null;

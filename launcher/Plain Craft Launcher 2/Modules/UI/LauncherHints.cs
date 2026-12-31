@@ -11,7 +11,7 @@ internal static class LauncherHints
         string[]? lines = null;
 
         // 外部文件
-        var externalPath = Path.Combine(ModBase.exePath, "PCL", "hints.txt");
+        var externalPath = Path.Combine(ModBase.exePath, "PCLTrio", "hints.txt");
         if (File.Exists(externalPath))
         {
             try

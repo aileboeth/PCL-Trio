@@ -517,13 +517,13 @@ public partial class PageSelectLeft : IRefreshable
                 case 1:
                 {
                     // 删除配置文件
-                    if (File.Exists(folder.Location + "PCL.ini"))
-                        File.Delete(folder.Location + "PCL.ini");
+                    if (File.Exists(folder.Location + "PCLTrio.ini"))
+                        File.Delete(folder.Location + "PCLTrio.ini");
                     if (Directory.Exists(folder.Location + @"versions\"))
                         foreach (var Version in new DirectoryInfo(folder.Location + @"versions\")
                                      .EnumerateDirectories())
-                            if (Directory.Exists(Path.Combine(Version.FullName, "PCL")))
-                                Directory.Delete(Path.Combine(Version.FullName, "PCL"), true);
+                            if (Directory.Exists(Path.Combine(Version.FullName, "PCLTrio")))
+                                Directory.Delete(Path.Combine(Version.FullName, "PCLTrio"), true);
 
                     break;
                 }
@@ -660,7 +660,7 @@ public partial class PageSelectLeft : IRefreshable
 
     public static void RefreshCurrent(string folder)
     {
-        ModBase.WriteIni(Path.Combine(folder, "PCL.ini"), "InstanceCache", "");
+        ModBase.WriteIni(Path.Combine(folder, "PCLTrio.ini"), "InstanceCache", "");
         if (folder == ModFolder.mcFolderSelected)
             ModLoader.LoaderFolderRun(ModInstanceList.mcInstanceListLoader, ModFolder.mcFolderSelected,
                 ModLoader.LoaderFolderRunType.ForceRun, 1, @"versions\");

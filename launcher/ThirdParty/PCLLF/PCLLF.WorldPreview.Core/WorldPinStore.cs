@@ -11,7 +11,7 @@ public sealed class WorldPinStore(string? filename = null)
 {
     static readonly Lock Gate = new();
     readonly string path = filename ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "PCL Symbio Edition", "WorldPreview", "pins.json");
+        "PCL Trio", "WorldPreview", "pins.json");
     public static string SourceKey(string sourceId) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sourceId)));
     List<WorldPin> Read()
     {

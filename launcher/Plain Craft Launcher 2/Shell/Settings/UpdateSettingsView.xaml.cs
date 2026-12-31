@@ -24,9 +24,8 @@ public partial class UpdateSettingsView
 
         ComboSystemUpdateChannel.SelectedIndex = (int)Config.Update.UpdateChannel;
         ComboSystemUpdateMode.SelectedIndex = (int)Config.Update.UpdateMode;
-        ComboUpdateSource.SelectedIndex = (int)Config.Update.UpdateSource;
 
-        TextCurrentVersion.Text = "PCL SE " + VersionNameFormat(ModBase.versionBaseName);
+        TextCurrentVersion.Text = "PCL Trio " + VersionNameFormat(ModBase.versionBaseName);
         ModAnimation.AniEndControl();
         CheckUpdate();
     }
@@ -87,8 +86,8 @@ public partial class UpdateSettingsView
                 {
                     updateInfo = UpdateManager.remoteServer.GetLatestVersion(
                         UpdateManager.SelectedUpdateChannel, SystemInfo.IsArm64System ? UpdateArch.arm64 : UpdateArch.x64);
-                    TextUpdateName.Text = "PCL SE " + VersionNameFormat(updateInfo.VersionName);
-                    TextUpdateDesc.Text = WithSource("by PCL Symbio");
+                    TextUpdateName.Text = "PCL Trio " + VersionNameFormat(updateInfo.VersionName);
+                    TextUpdateDesc.Text = WithSource("by aileboeth");
                     var summary = updateInfo.Changelog.Between("<summary>", "</summary>");
                     if (!updateInfo.Changelog.Contains("<summary>") || string.IsNullOrWhiteSpace(summary.Trim()))
                         TextChangelog.Text = Lang.Text("Setup.Update.Changelog.Empty");
@@ -272,19 +271,11 @@ public partial class UpdateSettingsView
 
     private void BtnChangelog_Click(object sender, System.Windows.RoutedEventArgs e)
     {
-        ModBase.OpenWebsite("https://github.com/Hydrogen-Peroxide/PCL-Symbio-Edition/releases");
+        ModBase.OpenWebsite("https://github.com/aileboeth/PCL-Trio/releases");
     }
 
-    private void ComboUpdateSource_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (ModAnimation.AniExitsAnyControl())
-            return;
-        Config.Update.UpdateSource = (LauncherUpdateSource)ComboUpdateSource.SelectedIndex;
-        // 重建源列表会丢弃旧源的版本缓存，避免切换后仍沿用上一个源的查询结果
-        UpdateManager.RebuildRemoteServer();
-        if (IsLoaded)
-            CheckUpdate();
-    }
+    private void BtnRepository_Click(object sender, System.Windows.RoutedEventArgs e) =>
+        ModBase.OpenWebsite($"https://github.com/{UpdateManager.GitHubOwner}/{UpdateManager.GitHubRepo}");
 
     public string VersionNameFormat(string str)
     {

@@ -60,6 +60,7 @@ public partial class SymbioShell : UserControl
     public event Action<SymbioDestination>? NavigationRequested;
     internal event Action<FormMain.PageSubType>? ToolRequested;
     public event Action<bool>? EditionRequested;
+    internal event Action? RustRequested;
     internal event EventHandler? HomeDetailsRequested;
     internal event Action<HomepageWidget?>? CustomHomepageRequested;
     internal ContentControl HomepageHost => HomepageContentSlot;
@@ -71,6 +72,7 @@ public partial class SymbioShell : UserControl
     public event EventHandler? AccountRequested;
     public event EventHandler? BackRequested;
     public event EventHandler? MinimizeRequested;
+    internal event EventHandler? MaximizeRequested;
     public event EventHandler? CloseRequested;
     public event EventHandler? DragRequested;
 
@@ -87,6 +89,8 @@ public partial class SymbioShell : UserControl
         Board.HistoryChanged += () => UndoWidgets.IsEnabled = Board.CanUndo;
         Board.LayoutChanged += UpdateHomeLayout;
         WidgetCanvas.SizeChanged += (_, _) => DrawWidgetSlots();
+        // 宽窗口里启动卡片不再跟着拉长。
+        HomeLayer.SizeChanged += (_, _) => HeroHost.Width = Math.Clamp(HomeLayer.ActualWidth / 2 - 32, 320, 580);
         HomeLayer.SizeChanged += (_, _) => WidgetLibrary.MaxHeight = Math.Clamp(HomeLayer.ActualHeight * .52, 165, 266);
         Board.ToolRequested += page => ToolRequested?.Invoke(page);
         Board.Play += history => RecentRequested?.Invoke(history);
@@ -98,8 +102,8 @@ public partial class SymbioShell : UserControl
             new("Symbio.Guide.Navigation.Title", "Symbio.Guide.Navigation.Body", () => DockLayer),
             new("Symbio.Guide.Account.Title", "Symbio.Guide.Account.Body", () => AccountChip)
         ];
-        InitializeDockPlacement();
         _dockButtons = [DockLaunch, DockDownload, DockLan, DockSkinLibrary, DockSetup, DockTools];
+        InitializeDockPlacement();
         foreach (var button in _dockButtons) InitializeDockIconMotion(button);
         _applyDockPointer = ApplyDockPointer;
 
@@ -183,19 +187,14 @@ public partial class SymbioShell : UserControl
             GuideSpotlight.Width = rect.Width;
             GuideSpotlight.Height = rect.Height;
 
-            if (_guideIndex == 1)
-            {
-                x = rect.Left + (rect.Width - cardWidth) / 2d;
-                y = rect.Bottom + 12d;
-            }
-            else if (_guideIndex == 2)
+            if (_guideIndex is 1 or 2)
             {
                 x = rect.Right + 16d;
                 y = rect.Top;
             }
             else if (_guideIndex == 3)
             {
-                y = DockAtTop ? rect.Bottom + 12d : rect.Top - cardHeight - 12d;
+                y = DockAtTop || DockInTitleBar ? rect.Bottom + 12d : rect.Top - cardHeight - 12d;
             }
             else if (_guideIndex == 4)
             {
@@ -380,10 +379,9 @@ public partial class SymbioShell : UserControl
         TitleIdentity.Visibility = mode == 0 ? Visibility.Collapsed : Visibility.Visible;
         BrandIcon.Visibility = mode is 1 or 2 ? Visibility.Visible : Visibility.Collapsed;
         BrandText.Visibility = mode is 1 or 2 ? Visibility.Visible : Visibility.Collapsed;
-        BrandText.Text = mode == 2 ? customText : alternate ? "PLC SE" : "PCL SE";
+        BrandText.Text = mode == 2 ? customText : "PCL Trio";
         CustomBrandImage.Visibility = mode == 3 ? Visibility.Visible : Visibility.Collapsed;
         SeasonalLogo.Visibility = SeasonalHelp.Visibility = mode == 4 ? Visibility.Visible : Visibility.Collapsed;
-        EditionHost.HorizontalAlignment = mode == 0 && !alignLeft ? HorizontalAlignment.Center : HorizontalAlignment.Left;
     }
 
     internal void LoadBrandImage(string? path)
@@ -563,7 +561,7 @@ public partial class SymbioShell : UserControl
         if (!state.IsHome && Board.IsEditing) Board.SetEditing(false);
         Board.UpdateState(state);
         var pageChanged = initial || previous.Destination != state.Destination;
-        var editionChanged = initial || previous.IsBedrock != state.IsBedrock;
+        var editionChanged = initial || previous.Edition != state.Edition;
         var homeChanged = initial || previous.IsHome != state.IsHome;
         var identityChanged = editionChanged || previous.AccountIdentity != state.AccountIdentity;
         var snap = initial || ((homeChanged || identityChanged) && ShouldSnap);
@@ -578,14 +576,17 @@ public partial class SymbioShell : UserControl
         {
             if (!snap && state.IsHome)
             {
-                _heroMotion.Snap(state.IsBedrock ? 1 : -1);
+                _heroMotion.Snap(state.Edition > previous.Edition ? 1 : -1);
                 _heroMotion.Retarget(0);
             }
-            SetForeground(JavaButton, state.IsBedrock ? "SyTextSecondary" : "SyText");
-            SetForeground(BedrockButton, state.IsBedrock ? "SyText" : "SyTextSecondary");
-            JavaText.FontWeight = state.IsBedrock ? FontWeights.Normal : FontWeights.SemiBold;
-            BedrockText.FontWeight = state.IsBedrock ? FontWeights.SemiBold : FontWeights.Normal;
-            EditionBadgeText.Text = state.IsBedrock ? "基岩版" : "Java 版";
+            void Mark(Button button, TextBlock text, bool selected)
+            {
+                SetForeground(button, selected ? "SyText" : "SyTextSecondary");
+                text.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+            }
+            Mark(JavaButton, JavaText, state.Edition == 0);
+            Mark(BedrockButton, BedrockText, state.Edition == 1);
+            Mark(RustButton, RustText, state.Edition == 2);
         }
 
         if (initial || previous.AccountName != state.AccountName || previous.AccountDetail != state.AccountDetail)
@@ -716,11 +717,6 @@ public partial class SymbioShell : UserControl
         HomeLayer.Visibility = _state.IsHome || p < 1 - MotionTokens.VisibilityThreshold ? Visibility.Visible : Visibility.Hidden;
         HomeLayer.IsHitTestVisible = _state.IsHome;
 
-        // The edition selector only applies to the home stage.
-        EditionHost.Opacity = 1 - p;
-        EditionHostTranslation.Y = -4 * p;
-        EditionHost.IsHitTestVisible = _state.IsHome;
-        EditionHost.Visibility = _state.IsHome || p < 1 - MotionTokens.VisibilityThreshold ? Visibility.Visible : Visibility.Hidden;
     }
 
     private void ApplyHeroContent(double value)
@@ -746,7 +742,11 @@ public partial class SymbioShell : UserControl
         button.MouseLeave += (_, _) => motion.Retarget(1, ShouldSnap);
     }
 
-    private void DockItems_MouseMove(object sender, MouseEventArgs e) => QueueDockPointer(e.GetPosition(DockItems));
+    private void DockItems_MouseMove(object sender, MouseEventArgs e)
+    {
+        // 标题栏里的导航带文字，不需要跟随鼠标的图标和悬浮名称。
+        if (!DockInTitleBar) QueueDockPointer(e.GetPosition(DockItems));
+    }
 
     private void QueueDockPointer(Point pointer)
     {
@@ -856,7 +856,7 @@ public partial class SymbioShell : UserControl
             _indicatorMotion.MoveTo(null, 0, true);
         }
 
-        var item = _state.IsBedrock ? BedrockButton : JavaButton;
+        var item = _state.Edition switch { 1 => BedrockButton, 2 => RustButton, _ => JavaButton };
         if (item.ActualWidth > 0)
         {
             var left = item.TranslatePoint(new Point(item.ActualWidth / 2 - EditionPill.Width / 2, 0), EditionHost).X;
@@ -888,7 +888,8 @@ public partial class SymbioShell : UserControl
             IsWithin(source, WidgetLibrary)) return;
         for (var item = source; item is not null && !ReferenceEquals(item, ShellRoot); item = Parent(item))
             if (item is ButtonBase or TextBoxBase) return;
-        DragRequested?.Invoke(this, EventArgs.Empty);
+        if (e.ClickCount == 2 && IsWithin(source, TitleBar)) MaximizeRequested?.Invoke(this, EventArgs.Empty);
+        else DragRequested?.Invoke(this, EventArgs.Empty);
         e.Handled = true;
     }
 
@@ -916,7 +917,7 @@ public partial class SymbioShell : UserControl
         WidgetLibrary.Visibility = Visibility.Collapsed;
         WidgetCanvas.Visibility = WidgetTools.Visibility = edit ? Visibility.Visible : Visibility.Collapsed;
         HeroHost.Visibility = edit ? Visibility.Collapsed : Visibility.Visible;
-        DockLayer.Visibility = edit && !DockDetached ? Visibility.Hidden : Visibility.Visible;
+        DockLayer.Visibility = edit && !DockDetached && !DockInTitleBar ? Visibility.Hidden : Visibility.Visible;
         LeftWidgetArea.Visibility = edit || LeftBoard.Children.Count > 0 ? Visibility.Visible : Visibility.Hidden;
         var top = edit ? 0 : DockAtTop ? InsideSheetTop : 8;
         LeftWidgetArea.Margin = new Thickness(20, top, 0, edit ? 0 : 6);
@@ -997,6 +998,7 @@ public partial class SymbioShell : UserControl
 
     private void JavaButton_Click(object sender, RoutedEventArgs e) => EditionRequested?.Invoke(false);
     private void BedrockButton_Click(object sender, RoutedEventArgs e) => EditionRequested?.Invoke(true);
+    private void RustButton_Click(object sender, RoutedEventArgs e) => RustRequested?.Invoke();
 
     private void LaunchButton_Click(object sender, RoutedEventArgs e)
     {
@@ -1009,7 +1011,18 @@ public partial class SymbioShell : UserControl
     private void AccountChip_Click(object sender, RoutedEventArgs e) => AccountRequested?.Invoke(this, EventArgs.Empty);
     private void BackButton_Click(object sender, RoutedEventArgs e) => BackRequested?.Invoke(this, EventArgs.Empty);
     private void MinimizeButton_Click(object sender, RoutedEventArgs e) => MinimizeRequested?.Invoke(this, EventArgs.Empty);
+    private void MaximizeButton_Click(object sender, RoutedEventArgs e) => MaximizeRequested?.Invoke(this, EventArgs.Empty);
     private void CloseButton_Click(object sender, RoutedEventArgs e) => CloseRequested?.Invoke(this, EventArgs.Empty);
+
+    internal void SetMaximized(bool maximized)
+    {
+        MaximizeGlyph.Text = maximized ? "\uE923" : "\uE922";
+        MaximizeButton.ToolTip = maximized ? "还原" : "最大化";
+    }
+
+    /// <summary>窗口大小锁定时不提供最大化。</summary>
+    internal void SetMaximizeAvailable(bool available) =>
+        MaximizeButton.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
 
     #endregion
 }

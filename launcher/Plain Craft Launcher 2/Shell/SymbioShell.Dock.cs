@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 
 namespace PCL;
@@ -56,18 +57,87 @@ public partial class SymbioShell
         }
     }
 
+    /// <summary>
+    ///     Puts the navigation into the title bar as labelled tabs, so it takes no room from the pages. The labels give
+    ///     way to tooltips when the window is too narrow for them.
+    /// </summary>
+    public bool DockInTitleBar
+    {
+        get => field;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            ApplyDockPlacement();
+        }
+    }
+
+    private const double LabelledNavigationWidth = 560;
+    private const double CaptionButtonsWidth = 3 * 46;
+
+    private void MoveDock()
+    {
+        Panel parent = DockInTitleBar ? TitleBar : StageContent;
+        if (!ReferenceEquals(DockLayer.Parent, parent))
+        {
+            ((Panel)DockLayer.Parent).Children.Remove(DockLayer);
+            parent.Children.Add(DockLayer);
+        }
+        Grid.SetColumn(DockLayer, DockInTitleBar ? 1 : 0);
+        DockLayer.HorizontalAlignment = DockInTitleBar ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+        DockIndicator.Margin = new Thickness(0, 0, 0, DockInTitleBar ? 1 : 3);
+        // In the title bar the bar's own frost is enough.
+        DockSurface.Height = DockInTitleBar ? 48 : 52;
+        DockSurface.PaintsWallpaper = !DockInTitleBar;
+        DockSurface.BlurRadius = DockInTitleBar ? 0 : 36;
+        if (DockInTitleBar)
+        {
+            DockSurface.Background = Brushes.Transparent;
+            DockSurface.BorderThickness = new Thickness(0);
+            ClearDockPointer();
+        }
+        else
+        {
+            DockSurface.SetResourceReference(Border.BackgroundProperty, "SyFrostFill");
+            DockSurface.ClearValue(Border.BorderThicknessProperty);
+        }
+        UpdateNavigationLabels();
+    }
+
+    private void UpdateNavigationLabels()
+    {
+        var labels = DockInTitleBar && ActualWidth - TitleIdentity.ActualWidth - AccountChip.ActualWidth -
+            CaptionButtonsWidth - 60 >= LabelledNavigationWidth;
+        foreach (var button in _dockButtons)
+        {
+            if (button.Content is not StackPanel { Children: [FrameworkElement icon, TextBlock label] } content) continue;
+            label.Visibility = labels ? Visibility.Visible : Visibility.Collapsed;
+            content.Margin = labels ? new Thickness(12, 0, 12, 0) : new Thickness();
+            icon.Width = icon.Height = DockInTitleBar ? 16 : 20;
+            button.Width = labels ? double.NaN : 44;
+            button.Height = DockInTitleBar ? 36 : 40;
+            button.ToolTip = DockInTitleBar && !labels ? label.Text : null;
+        }
+    }
+
     private void InitializeDockPlacement()
     {
+        SizeChanged += (_, _) => UpdateNavigationLabels();
+        TitleIdentity.SizeChanged += (_, _) => UpdateNavigationLabels();
+        AccountChip.SizeChanged += (_, _) => UpdateNavigationLabels();
         DockSurface.SizeChanged += (_, _) => WindowShapeChanged?.Invoke(this, EventArgs.Empty);
         ApplyDockPlacement();
     }
 
     private void ApplyDockPlacement()
     {
-        // 置顶后下方没有 Dock，页面和启动卡片只需保留与侧边一致的间距。
-        var insideBottom = !DockAtTop && !DockDetached;
+        MoveDock();
+        // 置顶或放进标题栏后下方没有 Dock，页面和启动卡片只需保留与侧边一致的间距。
+        var insideBottom = !DockAtTop && !DockDetached && !DockInTitleBar;
         DockLayer.VerticalAlignment = DockAtTop ? VerticalAlignment.Top : VerticalAlignment.Bottom;
-        DockLayer.Margin = DockAtTop
+        DockLayer.Margin = DockInTitleBar
+            ? new Thickness(16, 0, 0, 0)
+            : DockAtTop
             ? new Thickness(0, InsideDockTopMargin, 0, 0)
             : new Thickness(0, 0, 0, DockDetached ? 0 : InsideDockMargin);
         SheetLayer.Margin = SheetLayer.Margin with
@@ -78,7 +148,7 @@ public partial class SymbioShell
         HeroHost.Margin = HeroHost.Margin with { Bottom = insideBottom ? InsideHeroBottom : DetachedDockBand + 24 };
         UpdateHomeLayout();
         // The dock's drop shadow would be cut off by the window shape; a detached dock relies on its stroke.
-        DockShadow.Visibility = DockDetached ? Visibility.Collapsed : Visibility.Visible;
+        DockShadow.Visibility = DockDetached || DockInTitleBar ? Visibility.Collapsed : Visibility.Visible;
         WindowShapeChanged?.Invoke(this, EventArgs.Empty);
     }
 

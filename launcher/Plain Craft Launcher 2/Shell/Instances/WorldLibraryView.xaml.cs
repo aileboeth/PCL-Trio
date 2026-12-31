@@ -197,7 +197,7 @@ public partial class WorldLibraryView : IRefreshable
         try
         {
             if (string.IsNullOrEmpty(instance.Logo)) return "";
-            return instance.Logo.EndsWith(@"PCL\Logo.png") ? instance.PathInstance + @"PCL\Logo.png" : instance.Logo;
+            return instance.Logo.EndsWith(@"PCLTrio\Logo.png") ? instance.PathInstance + @"PCLTrio\Logo.png" : instance.Logo;
         }
         catch
         {
@@ -436,7 +436,7 @@ public partial class WorldLibraryView : IRefreshable
                         var icon = Path.Combine(curFolder, "icon.png");
                         if (File.Exists(icon))
                         {
-                            var target = Path.Combine(currentInstance.PathInstance, "PCL", "ImgCache", ModBase.GetStringMD5(icon) + ".png");
+                            var target = Path.Combine(currentInstance.PathInstance, "PCLTrio", "ImgCache", ModBase.GetStringMD5(icon) + ".png");
                             ModBase.CopyFile(icon, target);
                             if (File.Exists(target)) saveLogo = target;
                         }
@@ -785,7 +785,7 @@ public partial class WorldLibraryView : IRefreshable
     }
 
     private void BtnConvertLog_Click(object sender, RoutedEventArgs e) =>
-        ModBase.OpenExplorer(ModBase.exePath + @"PCL\Log\");
+        ModBase.OpenExplorer(ModBase.exePath + @"PCLTrio\Log\");
 
     private async void LocalConvert()
     {

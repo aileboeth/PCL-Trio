@@ -33,7 +33,7 @@ public sealed class HeadlessWorldGenClient : IExactChunkSource
         this.runtime = runtime;
         this.attach = attach;
         cache = Path.Combine(cacheRoot ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "PCL Symbio Edition", "WorldPreviewCache", "seeds"), runtime.CacheKey);
+            "PCL Trio", "WorldPreviewCache", "seeds"), runtime.CacheKey);
         timeout = idleTimeout ?? TimeSpan.FromSeconds(120);
         idle = new Timer(_ => _ = StopIfIdle(), null, Timeout.Infinite, Timeout.Infinite);
     }

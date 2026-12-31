@@ -88,7 +88,7 @@ public partial class AppearanceSettingsView
             CheckLockWindowSize.Checked = Config.Preference.LockWindowSize;
             CheckLowUsage.Checked = Config.Preference.LowUsageMode;
             CheckDisableMotion.Checked = Config.Preference.DisableAllMotion;
-            ComboDockPlacement.SelectedIndex = Math.Clamp(Config.Preference.DockPlacement, 0, 2);
+            ComboDockPlacement.SelectedIndex = Math.Clamp(Config.Preference.DockPlacement, 0, 3);
 
             // 背景图片
             SliderBackgroundOpacity.StepValue = Config.Preference.Background.WallpaperOpacity;
@@ -396,7 +396,7 @@ public partial class AppearanceSettingsView
     // 背景图片
     private void BtnUIBgOpen_Click(object sender, System.Windows.RoutedEventArgs e)
     {
-        ModBase.OpenExplorer(ModBase.exePath + @"PCL\Pictures\");
+        ModBase.OpenExplorer(ModBase.exePath + @"PCLTrio\Pictures\");
     }
 
     private void BtnBackgroundRefresh_Click(object sender, System.Windows.RoutedEventArgs e)
@@ -426,7 +426,7 @@ public partial class AppearanceSettingsView
                 Lang.Text("Common.Dialog.Warning"), button2: Lang.Text("Common.Action.Cancel"),
                 isWarn: true) == 1)
         {
-            ModBase.DeleteDirectory(ModBase.exePath + @"PCL\Pictures");
+            ModBase.DeleteDirectory(ModBase.exePath + @"PCLTrio\Pictures");
             LauncherBackground.Refresh(false, true);
             HintService.Hint(Lang.Text("Setup.Ui.Background.Clear.Success"), HintType.Success);
         }
@@ -443,10 +443,10 @@ public partial class AppearanceSettingsView
         try
         {
             // 拷贝文件
-            File.Delete(ModBase.exePath + @"PCL\Logo.png");
-            ModBase.CopyFile(fileName, ModBase.exePath + @"PCL\Logo.png");
+            File.Delete(ModBase.exePath + @"PCLTrio\Logo.png");
+            ModBase.CopyFile(fileName, ModBase.exePath + @"PCLTrio\Logo.png");
             // 设置当前显示
-            ModMain.frmMain.LoadBrandImage(ModBase.exePath + @"PCL\Logo.png");
+            ModMain.frmMain.LoadBrandImage(ModBase.exePath + @"PCLTrio\Logo.png");
         }
         catch (Exception ex)
         {
@@ -475,11 +475,11 @@ public partial class AppearanceSettingsView
         Refresh: ;
 
         // 已有图片则不再选择
-        if (File.Exists(ModBase.exePath + @"PCL\Logo.png"))
+        if (File.Exists(ModBase.exePath + @"PCLTrio\Logo.png"))
         {
             try
             {
-                ModMain.frmMain.LoadBrandImage(ModBase.exePath + @"PCL\Logo.png");
+                ModMain.frmMain.LoadBrandImage(ModBase.exePath + @"PCLTrio\Logo.png");
             }
             catch (Exception ex)
             {
@@ -501,7 +501,7 @@ public partial class AppearanceSettingsView
                 e.handled = true;
                 try
                 {
-                    File.Delete(ModBase.exePath + @"PCL\Logo.png");
+                    File.Delete(ModBase.exePath + @"PCLTrio\Logo.png");
                 }
                 catch (Exception exx)
                 {
@@ -528,8 +528,8 @@ public partial class AppearanceSettingsView
             try
             {
                 // 拷贝文件
-                File.Delete(ModBase.exePath + @"PCL\Logo.png");
-                ModBase.CopyFile(fileName, ModBase.exePath + @"PCL\Logo.png");
+                File.Delete(ModBase.exePath + @"PCLTrio\Logo.png");
+                ModBase.CopyFile(fileName, ModBase.exePath + @"PCLTrio\Logo.png");
                 goto Refresh;
             }
             catch (Exception ex)
@@ -547,7 +547,7 @@ public partial class AppearanceSettingsView
     {
         try
         {
-            File.Delete(ModBase.exePath + @"PCL\Logo.png");
+            File.Delete(ModBase.exePath + @"PCLTrio\Logo.png");
             RadioLogoType1.SetChecked(true, true);
             HintService.Hint(Lang.Text("Setup.Ui.Logo.Clear.Success"), HintType.Success);
         }
@@ -564,7 +564,7 @@ public partial class AppearanceSettingsView
     // 背景音乐
     private void BtnMusicOpen_Click(object sender, System.Windows.RoutedEventArgs e)
     {
-        ModBase.OpenExplorer(ModBase.exePath + @"PCL\Musics\");
+        ModBase.OpenExplorer(ModBase.exePath + @"PCLTrio\Musics\");
     }
 
     private void BtnMusicRefresh_Click(object sender, System.Windows.RoutedEventArgs e)
@@ -581,7 +581,7 @@ public partial class AppearanceSettingsView
             PanMusicVolume.Visibility = Visibility.Visible;
             PanMusicDetail.Visibility = Visibility.Visible;
             BtnMusicClear.Visibility = Visibility.Visible;
-            HeaderMusic.Text = Lang.Text("Setup.Ui.Music.TitleWithCount", ModBase.EnumerateFiles(ModBase.exePath + @"PCL\Musics\").Count());
+            HeaderMusic.Text = Lang.Text("Setup.Ui.Music.TitleWithCount", ModBase.EnumerateFiles(ModBase.exePath + @"PCLTrio\Musics\").Count());
         }
         else
         {
@@ -609,7 +609,7 @@ public partial class AppearanceSettingsView
                 // 删除文件
                 try
                 {
-                    ModBase.DeleteDirectory(ModBase.exePath + @"PCL\Musics");
+                    ModBase.DeleteDirectory(ModBase.exePath + @"PCLTrio\Musics");
                     // DisableSMTCSupport()
                     HintService.Hint(Lang.Text("Setup.Ui.Music.Delete.Success"), HintType.Success);
                 }
@@ -624,7 +624,7 @@ public partial class AppearanceSettingsView
 
                 try
                 {
-                    Directory.CreateDirectory(ModBase.exePath + @"PCL\Musics");
+                    Directory.CreateDirectory(ModBase.exePath + @"PCLTrio\Musics");
                     ModBase.RunInUi(() => ModMusic.MusicRefreshPlay(false));
                 }
                 catch (Exception ex)

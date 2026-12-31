@@ -178,7 +178,7 @@ public static partial class Config
         /// <summary>
         /// Dock 位置：0 = 窗口内底部，1 = 窗口外悬浮，2 = 窗口内顶部。
         /// </summary>
-        [ConfigItem<int>("UiDockPlacement", 1, ConfigSource.Local)] public partial int DockPlacement { get; set; }
+        [ConfigItem<int>("UiDockPlacement", 3, ConfigSource.Local)] public partial int DockPlacement { get; set; }
 
         /// <summary>
         /// 是否使用旧版启动器界面。
@@ -240,12 +240,12 @@ public static partial class Config
             /// <summary>
             /// UI 语言。auto 表示跟随系统语言。
             /// </summary>
-            [ConfigItem<string>("UiLanguage", "auto")] public partial string Language { get; set; }
+            [ConfigItem<string>("UiLanguage", "zh-CN")] public partial string Language { get; set; }
 
             /// <summary>
             /// UI 展示格式所使用的区域性。auto 表示跟随系统区域格式。
             /// </summary>
-            [ConfigItem<string>("UiFormatCulture", "auto")] public partial string FormatCulture { get; set; }
+            [ConfigItem<string>("UiFormatCulture", "ui-language")] public partial string FormatCulture { get; set; }
 
             /// <summary>
             /// 区域覆盖。auto 表示自动判断。
@@ -566,7 +566,7 @@ public static partial class Config
         /// <summary>
         /// 自定义左下角版本信息。
         /// </summary>
-        [ConfigItem<string>("LaunchArgumentInfo", "PCL SE", ConfigSource.Local)] public partial string TypeInfo { get; set; }
+        [ConfigItem<string>("LaunchArgumentInfo", "PCL Trio", ConfigSource.Local)] public partial string TypeInfo { get; set; }
 
         /// <summary>
         /// 选择的默认 Java 实例。

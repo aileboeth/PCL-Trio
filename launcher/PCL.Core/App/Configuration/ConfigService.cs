@@ -195,13 +195,20 @@ public sealed partial class ConfigService
                     {
                         ArgumentNullException.ThrowIfNull(argument);
                         var dir = Path.GetFullPath(argument.ToString()!);
-                        var configPath = Path.Combine(dir, "PCL", "config.v1.yml");
-                        if (!File.Exists(dir)) _TryMigrate(dir, [
+                        var configPath = Path.Combine(dir, "PCLTrio", "config.v1.yml");
+                        // "PCL" belongs to the official PCL (and Symbio): it is only read here, never written.
+                        if (!File.Exists(configPath)) _TryMigrate(configPath, [
                             new ConfigMigration
                             {
                                 From = Path.Combine(dir, "PCL", "setup.ini"),
                                 To = configPath,
                                 OnMigration = CatIniMigration
+                            },
+                            new ConfigMigration
+                            {
+                                From = Path.Combine(dir, "PCL", "config.v1.yml"),
+                                To = configPath,
+                                OnMigration = CopyMigration
                             }
                         ]);
                         var fileProvider = new YamlFileProvider(configPath);
@@ -219,8 +226,14 @@ public sealed partial class ConfigService
         {
             File.Copy(from, to);
         }
+        void CopyMigration(string from, string to)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            File.Copy(from, to);
+        }
         void CatIniMigration(string from, string to)
         {
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
             var lines = File.ReadAllLines(from);
             var yamlProvider = new YamlFileProvider(to);
             foreach (var line in lines)

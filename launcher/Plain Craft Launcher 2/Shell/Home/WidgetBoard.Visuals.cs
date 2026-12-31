@@ -10,6 +10,7 @@ public sealed partial class WidgetBoard
 {
     private static string RecentName(HomePlayHistory history) =>
         string.IsNullOrEmpty(history.Instance) ? Lang.Text("Widgets.Empty") :
+        history.Instance.StartsWith(RustLaunchSession.HistoryPrefix, StringComparison.Ordinal) ? history.Instance[RustLaunchSession.HistoryPrefix.Length..] :
         history.Bedrock ? history.Instance : System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(history.Instance));
 
     private FrameworkElement Greeting(bool live)

@@ -22,7 +22,7 @@ internal static partial class D3D11Native
         byte[] buffer = new byte[source.Length]; source.ReadExactly(buffer);
         var hash = SHA256.HashData(buffer);
         string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "PCL Symbio Edition", "Native", Convert.ToHexString(hash), Library + ".dll");
+            "PCL Trio", "Native", Convert.ToHexString(hash), Library + ".dll");
         if (!File.Exists(path)) WorldGenRuntime.AtomicWrite(path, buffer);
         using var check = File.OpenRead(path);
         if (check.Length != buffer.Length || !SHA256.HashData(check).SequenceEqual(hash))

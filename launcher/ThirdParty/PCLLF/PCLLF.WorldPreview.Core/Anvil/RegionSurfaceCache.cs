@@ -21,7 +21,7 @@ internal sealed class RegionSurfaceCache : IDisposable
         string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             Path.TrimEndingDirectorySeparator(Path.GetFullPath(save)).ToUpperInvariant())));
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "PCL Symbio Edition", "WorldPreviewCache", "saves", key);
+            "PCL Trio", "WorldPreviewCache", "saves", key);
     }
     public static RegionSurfaceCache? TryOpen(string folder, WorldDimension dim, int x, int z, int surface)
     {

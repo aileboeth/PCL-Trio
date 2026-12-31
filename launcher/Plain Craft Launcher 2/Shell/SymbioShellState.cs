@@ -27,6 +27,9 @@ public sealed record SymbioShellState
     public double SidebarWidth { get; init; }
 
     public bool IsBedrock { get; init; }
+    public bool IsRust { get; init; }
+    /// <summary>Position in the edition selector: Java 0, Bedrock 1, Rust 2.</summary>
+    internal int Edition => IsRust ? 2 : IsBedrock ? 1 : 0;
     public string AccountName { get; init; } = string.Empty;
     public string AccountDetail { get; init; } = string.Empty;
     internal string AccountIdentity { get; init; } = string.Empty;

@@ -1,0 +1,2682 @@
+diff --git a/crates/horizon-client/src/game/administration/commands/extra.rs b/crates/horizon-client/src/game/administration/commands/extra.rs
+index 5f6a42e..68e653c 100644
+--- a/crates/horizon-client/src/game/administration/commands/extra.rs
++++ b/crates/horizon-client/src/game/administration/commands/extra.rs
+@@ -194,6 +194,8 @@ pub(in crate::game) struct CommandExtras {
+     pub broadcast_announced: usize,
+     /// The running `/pregen` task.
+     pub pregen: Option<super::pregen::PregenTask>,
++    /// The bots `/player` started (trio_player.rs).
++    pub trio: super::trio_player::TrioBots,
+ }
+ 
+ fn num(n: impl std::fmt::Display) -> Text {
+diff --git a/crates/horizon-client/src/game/administration/commands/items.rs b/crates/horizon-client/src/game/administration/commands/items.rs
+index dd7a78a..dd72ab6 100644
+--- a/crates/horizon-client/src/game/administration/commands/items.rs
++++ b/crates/horizon-client/src/game/administration/commands/items.rs
+@@ -13,7 +13,7 @@ use horizon_core::nbt::Tag;
+ 
+ mod contents;
+ pub(in crate::game) mod slot_sources;
+-use contents::Component;
++pub(super) use contents::Component;
+ 
+ /// One addressable slot.
+ #[derive(Clone, Debug, PartialEq)]
+@@ -662,7 +662,7 @@ impl Game<'_> {
+     /// its `DisabledSlots` lock; a mob's is its species'
+     /// (`dispenser::mob_can_use_slot`); a player's and the dragon's allow
+     /// every slot.
+-    fn equipment_slot_accepts(&self, slot: &Slot, stack: &Option<ItemStack>) -> bool {
++    pub(super) fn equipment_slot_accepts(&self, slot: &Slot, stack: &Option<ItemStack>) -> bool {
+         use horizon_items::equipment::{BODY, CHEST, FEET, LEGS, MAINHAND, SADDLE};
+         let mob = match slot {
+             Slot::Mob(id, _) => self.mobs.iter().find(|m| m.id == *id),
+diff --git a/crates/horizon-client/src/game/administration/commands/items/contents.rs b/crates/horizon-client/src/game/administration/commands/items/contents.rs
+index 399cf3f..e57e8b8 100644
+--- a/crates/horizon-client/src/game/administration/commands/items/contents.rs
++++ b/crates/horizon-client/src/game/administration/commands/items/contents.rs
+@@ -34,7 +34,7 @@ impl Component {
+             _ => None,
+         }
+     }
+-    pub(super) fn items(self, stack: &ItemStack) -> Vec<Option<ItemStack>> {
++    pub(in crate::game) fn items(self, stack: &ItemStack) -> Vec<Option<ItemStack>> {
+         let Some(data) = stack.data() else {
+             return Vec::new();
+         };
+@@ -58,7 +58,7 @@ impl Component {
+     }
+     /// ComponentSlotCollection writes a single normalized component back to
+     /// its live parent; all unrelated parent components remain modeled.
+-    pub(super) fn store(self, stack: &mut ItemStack, mut slots: Vec<Option<ItemStack>>) {
++    pub(in crate::game) fn store(self, stack: &mut ItemStack, mut slots: Vec<Option<ItemStack>>) {
+         for slot in &mut slots {
+             if slot
+                 .as_ref()
+diff --git a/crates/horizon-client/src/game/administration/commands/mod.rs b/crates/horizon-client/src/game/administration/commands/mod.rs
+index e45d829..d2b1839 100644
+--- a/crates/horizon-client/src/game/administration/commands/mod.rs
++++ b/crates/horizon-client/src/game/administration/commands/mod.rs
+@@ -43,6 +43,10 @@ mod test_locate;
+ mod test_runs;
+ mod text_commands;
+ mod tp_motion;
++mod trio_actions;
++mod trio_habits;
++mod trio_player;
++mod trio_view;
+ mod world_cmds;
+ 
+ use super::{Dim, Game, Screen, chat::PLAYER_NAME, vehicle_teleport::TeleportMotion};
+@@ -1261,6 +1265,7 @@ impl Game<'_> {
+             "spreadplayers" => self.cmd_spreadplayers(ctx),
+             id if id.starts_with("forceload.") => self.cmd_forceload(id, ctx),
+             id if id.starts_with("pregen.") => self.cmd_pregen(id, ctx),
++            id if id.starts_with("trio.player.") => self.cmd_trio_player(id, ctx),
+             "fillbiome" => self.cmd_fillbiome(ctx),
+             id if id.starts_with("worldborder.") => self.cmd_worldborder(id, ctx),
+             id if id.starts_with("loot.") => self.cmd_loot(id, ctx),
+diff --git a/crates/horizon-client/src/game/administration/commands/trio_actions.rs b/crates/horizon-client/src/game/administration/commands/trio_actions.rs
+new file mode 100644
+index 0000000..a2a78f2
+--- /dev/null
++++ b/crates/horizon-client/src/game/administration/commands/trio_actions.rs
+@@ -0,0 +1,434 @@
++//! PCL Trio: what `/player NAME` makes a bot do, written from the documented behaviour of Carpet's command:
++//! use, attack, jump, drop, dropStack and swapHands, each once, held (`continuous`) or every N ticks, and
++//! the held directions, sneak and sprint. A click runs on the server through the functions a player's own
++//! packets run (`lan_actions`), so reach, protection, cooldowns, mods and the result are a player's.
++use super::Game;
++use horizon_client::lan::trio_bots::Bot;
++use horizon_protocol::packets::play::{self, Serverbound as S};
++use mod_api::Hand;
++use serde_json::{Value, json};
++
++/// Ticks between two uses of a held button (`Minecraft.rightClickDelay` less the tick it is set in).
++const USE_DELAY: u32 = 3;
++/// Ticks between two dug blocks (`MultiPlayerGameMode.destroyDelay`).
++const DIG_DELAY: u32 = 5;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(super) enum Kind {
++    Use,
++    Attack,
++    Jump,
++    Drop,
++    DropStack,
++    SwapHands,
++}
++impl Kind {
++    /// The commands' words, in the order the actions run in a tick.
++    pub(super) const ALL: [(Self, &'static str); 6] = [
++        (Self::Use, "use"),
++        (Self::Attack, "attack"),
++        (Self::Jump, "jump"),
++        (Self::Drop, "drop"),
++        (Self::DropStack, "dropStack"),
++        (Self::SwapHands, "swapHands"),
++    ];
++    pub(super) fn named(word: &str) -> Option<Self> {
++        Self::ALL.iter().find(|(_, w)| *w == word).map(|(k, _)| *k)
++    }
++    fn word(self) -> &'static str {
++        Self::ALL
++            .iter()
++            .find(|(k, _)| *k == self)
++            .map_or("", |(_, w)| w)
++    }
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(super) enum Every {
++    Once,
++    /// The button held down.
++    Held,
++    /// A click every so many ticks.
++    Ticks(u32),
++}
++
++#[derive(Clone, Copy, Debug)]
++struct Action {
++    kind: Kind,
++    every: Every,
++    /// Ticks to the next click.
++    next: u32,
++}
++
++/// What a bot's player would be holding down.
++#[derive(Default)]
++pub(super) struct Controls {
++    actions: Vec<Action>,
++    pub(super) forward: f32,
++    pub(super) strafe: f32,
++    pub(super) sneak: bool,
++    pub(super) sprint: bool,
++    /// Jumps in this tick's movement.
++    pub(super) jump: bool,
++    digging: Option<[i32; 3]>,
++    dig_delay: u32,
++    pub(super) use_delay: u32,
++}
++
++impl Controls {
++    /// A new order for `kind` replaces the one before it.
++    pub(super) fn order(&mut self, kind: Kind, every: Every) {
++        self.actions.retain(|a| a.kind != kind);
++        self.actions.push(Action {
++            kind,
++            every,
++            next: match every {
++                Every::Ticks(n) => n,
++                _ => 1,
++            },
++        });
++        self.actions.sort_by_key(|a| a.kind as u8);
++    }
++    /// Whether any button is to be pressed.
++    pub(super) fn ordered(&self) -> bool {
++        !self.actions.is_empty()
++    }
++    /// What a restart brings back: everything but a single click still due.
++    pub(super) fn save(&self) -> Value {
++        let actions: Vec<Value> = self
++            .actions
++            .iter()
++            .filter_map(|a| {
++                let every = match a.every {
++                    Every::Once => return None,
++                    Every::Held => 0,
++                    Every::Ticks(n) => n,
++                };
++                Some(json!({"action": a.kind.word(), "every": every}))
++            })
++            .collect();
++        json!({
++            "actions": actions,
++            "forward": self.forward,
++            "strafe": self.strafe,
++            "sneak": self.sneak,
++            "sprint": self.sprint,
++        })
++    }
++    pub(super) fn load(saved: &Value) -> Self {
++        let number = |key: &str| {
++            saved[key]
++                .as_f64()
++                .map_or(0.0, |v| (v as f32).clamp(-1.0, 1.0))
++        };
++        let mut controls = Self {
++            forward: number("forward"),
++            strafe: number("strafe"),
++            sneak: saved["sneak"] == true,
++            sprint: saved["sprint"] == true,
++            ..Self::default()
++        };
++        for action in saved["actions"].as_array().into_iter().flatten() {
++            if let (Some(kind), Some(every)) = (
++                action["action"].as_str().and_then(Kind::named),
++                action["every"].as_u64().and_then(|n| u32::try_from(n).ok()),
++            ) {
++                controls.order(
++                    kind,
++                    match every {
++                        0 => Every::Held,
++                        n => Every::Ticks(n),
++                    },
++                );
++            }
++        }
++        controls
++    }
++}
++
++/// What the bot looks at within its reach.
++enum Target {
++    Block(crate::game::Hit),
++    Entity { id: i32, location: [f64; 3] },
++    Nothing,
++}
++
++impl Game<'_> {
++    /// One tick of the bot's orders, with its level in place; before its movement, as a client's keys are
++    /// read. `gi` is found again for every click: a click can end a player's stay.
++    pub(super) fn trio_actions(&mut self, conn: u32, bot: &Bot, controls: &mut Controls) {
++        controls.jump = false;
++        let mut used = false;
++        for mut action in std::mem::take(&mut controls.actions) {
++            action.next = action.next.saturating_sub(1);
++            let due = action.next == 0;
++            // A button that is not held is up between its clicks, and for the moment before the next.
++            if action.every != Every::Held {
++                self.trio_release(conn, action.kind, controls);
++            }
++            if due {
++                match action.kind {
++                    Kind::Use => used = self.trio_use(conn, controls),
++                    // One hand is busy: a client's use goes before its attack.
++                    Kind::Attack if used => {}
++                    Kind::Attack => {
++                        self.trio_attack(conn, bot, controls, action.every == Every::Held);
++                    }
++                    Kind::Jump => controls.jump = true,
++                    // ServerboundPlayerActionPacket: 4 drops the stack, 5 one item, 7 swaps the hands.
++                    Kind::Drop => self.trio_player_action(conn, 5, [0; 3], 0),
++                    Kind::DropStack => self.trio_player_action(conn, 4, [0; 3], 0),
++                    Kind::SwapHands => self.trio_player_action(conn, 7, [0; 3], 0),
++                }
++                match action.every {
++                    Every::Once => {
++                        self.trio_release(conn, action.kind, controls);
++                        continue;
++                    }
++                    Every::Held => action.next = 1,
++                    Every::Ticks(n) => action.next = n,
++                }
++            }
++            controls.actions.push(action);
++        }
++    }
++
++    /// `/player NAME stop`: every button up.
++    pub(super) fn trio_stop(&mut self, conn: u32, controls: &mut Controls) {
++        self.trio_release(conn, Kind::Use, controls);
++        self.trio_release(conn, Kind::Attack, controls);
++        *controls = Controls::default();
++    }
++
++    fn trio_release(&mut self, conn: u32, kind: Kind, controls: &mut Controls) {
++        match kind {
++            Kind::Use => {
++                controls.use_delay = 0;
++                if self.as_guest(conn, |g| g.using.is_some()) == Some(true) {
++                    self.trio_player_action(conn, 6, [0; 3], 0);
++                }
++            }
++            Kind::Attack => {
++                controls.dig_delay = 0;
++                self.trio_abort_dig(conn, controls);
++            }
++            _ => {}
++        }
++    }
++
++    fn trio_abort_dig(&mut self, conn: u32, controls: &mut Controls) {
++        if let Some(pos) = controls.digging.take() {
++            self.trio_player_action(conn, 2, pos, 0);
++        }
++    }
++
++    fn trio_player_action(&mut self, conn: u32, action: i32, pos: [i32; 3], direction: u8) {
++        self.lan_guest_packet(
++            conn,
++            S::PlayerAction(play::PlayerAction {
++                action,
++                pos,
++                direction,
++                sequence: 0,
++            }),
++        );
++    }
++
++    /// `Minecraft.startUseItem`: for each hand what it looks at, then the item alone, until one is taken.
++    pub(super) fn trio_use(&mut self, conn: u32, controls: &mut Controls) -> bool {
++        if controls.use_delay > 0 {
++            controls.use_delay -= 1;
++            return true;
++        }
++        if self.as_guest(conn, |g| g.using.is_some()) == Some(true) {
++            return true;
++        }
++        for hand in [Hand::Main, Hand::Off] {
++            let target = self.trio_target(conn);
++            let Some(gi) = self.guest_index(conn) else {
++                return false;
++            };
++            let taken = match target {
++                Target::Block(hit) => self.guest_use_item_on(conn, gi, hit, hand),
++                Target::Entity { id, location } => {
++                    self.guest_interact(conn, gi, id, hand, location)
++                }
++                Target::Nothing => Ok(false),
++            };
++            let taken = taken == Ok(true)
++                || self
++                    .guest_index(conn)
++                    .is_some_and(|gi| self.guest_use_item(conn, gi, hand, None) == Ok(true));
++            if taken {
++                controls.use_delay = USE_DELAY;
++                return true;
++            }
++        }
++        false
++    }
++
++    /// `Minecraft.startAttack` and `continueAttack`. A held button hits an entity no more than once a press,
++    /// so it only keeps the attack charge at zero, as Carpet's `attack continuous` does.
++    fn trio_attack(&mut self, conn: u32, bot: &Bot, controls: &mut Controls, held: bool) {
++        // The server counts a dig's progress as a client does (`tick_mining`) and breaks the block when the
++        // client says it is through. An instant break it has made by itself: no rest after that one, but
++        // after a creative player's. Asked for the count, not for the block: a cobblestone generator has the
++        // next one in place already.
++        if let Some(pos) = controls.digging {
++            let (creative, mining) = self
++                .as_guest(conn, |g| {
++                    (g.creative, g.mining.as_ref().map(|m| (m.pos, m.progress)))
++                })
++                .unwrap_or_default();
++            match mining {
++                Some((at, progress)) if at == pos && progress >= 1.0 => {
++                    self.trio_player_action(conn, 3, pos, 0);
++                    controls.digging = None;
++                    controls.dig_delay = DIG_DELAY;
++                    return;
++                }
++                Some(_) => {}
++                None => {
++                    controls.digging = None;
++                    controls.dig_delay = if creative { DIG_DELAY } else { 0 };
++                }
++            }
++        }
++        match self.trio_target(conn) {
++            Target::Entity { id, .. } => {
++                self.trio_abort_dig(conn, controls);
++                if !held && let Some(gi) = self.guest_index(conn) {
++                    let _ = self.guest_attack(conn, gi, id);
++                    bot.swing();
++                }
++            }
++            Target::Block(hit) => {
++                if controls.dig_delay > 0 {
++                    controls.dig_delay -= 1;
++                    return;
++                }
++                if controls.digging == Some(hit.pos) {
++                    return;
++                }
++                self.trio_abort_dig(conn, controls);
++                let direction = (0..6u8)
++                    .find(|d| crate::game::hit::direction(i32::from(*d)) == hit.face)
++                    .unwrap_or(1);
++                self.trio_player_action(conn, 0, hit.pos, direction);
++                bot.swing();
++                controls.digging = Some(hit.pos);
++            }
++            Target::Nothing => self.trio_abort_dig(conn, controls),
++        }
++    }
++
++    /// `GameRenderer.pick`: the nearest block outline or entity box in the look's way, each in its reach.
++    fn trio_target(&mut self, conn: u32) -> Target {
++        let Some((block_reach, entity_reach)) = self.as_guest(conn, |g| {
++            (g.block_interaction_range(), g.entity_interaction_range())
++        }) else {
++            return Target::Nothing;
++        };
++        let Some((eye, yaw, pitch, own)) = self
++            .lan
++            .as_ref()
++            .and_then(|host| host.hub.guest(conn))
++            .map(|g| (g.eye(), g.yaw, g.pitch, g.entity_id))
++        else {
++            return Target::Nothing;
++        };
++        let Some(level) = self.level(self.dim.id()) else {
++            return Target::Nothing;
++        };
++        let (yaw, pitch) = (f64::from(yaw).to_radians(), f64::from(pitch).to_radians());
++        let look = [
++            -yaw.sin() * pitch.cos(),
++            -pitch.sin(),
++            yaw.cos() * pitch.cos(),
++        ];
++        let along = |reach: f64| std::array::from_fn(|i| eye[i] + look[i] * reach);
++        let distance = |p: [f64; 3]| {
++            (0..3)
++                .map(|i| (p[i] - eye[i]).powi(2))
++                .sum::<f64>()
++                .sqrt()
++        };
++        let block = self
++            .level_clip(
++                level,
++                eye,
++                along(block_reach),
++                mod_api::ClipBlock::Outline,
++                mod_api::ClipFluid::None,
++            )
++            .filter(|hit| !hit.miss && !hit.world_border);
++        let nearest = block.map_or(entity_reach, |hit| entity_reach.min(distance(hit.location)));
++        let entity = self
++            .level_ray_trace_entities(level, eye, along(nearest), 0.0, None)
++            .into_iter()
++            .flatten()
++            .map(|hit| (hit.entity.id() as i32, hit.location))
++            .find(|(id, _)| {
++                *id != own
++                    && self.level_entity(*id).is_some_and(|target| {
++                        !matches!(target, super::Target::Item(_) | super::Target::Orb(_))
++                            && self.entity_is_attackable(target)
++                    })
++            });
++        if let Some((id, at)) = entity {
++            let feet = self
++                .native_lifecycle
++                .epoch()
++                .and_then(|epoch| self.entity_position(mod_api::EntityRef::new(epoch, id as u32)))
++                .unwrap_or(at);
++            return Target::Entity {
++                id,
++                location: std::array::from_fn(|i| at[i] - feet[i]),
++            };
++        }
++        block.map_or(Target::Nothing, |hit| {
++            Target::Block(crate::game::Hit {
++                pos: hit.block,
++                face: crate::game::hit::direction(hit.face as i32),
++                point: hit.location,
++                inside: hit.inside,
++            })
++        })
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn orders_replace_each_other_and_survive_a_restart() {
++        let mut controls = Controls::default();
++        controls.order(Kind::Attack, Every::Held);
++        controls.order(Kind::Attack, Every::Ticks(12));
++        controls.order(Kind::Use, Every::Held);
++        controls.order(Kind::Jump, Every::Once);
++        controls.sneak = true;
++        controls.forward = -1.0;
++        assert_eq!(controls.actions.len(), 3, "one order a kind");
++        let back = Controls::load(&controls.save());
++        let orders: Vec<_> = back.actions.iter().map(|a| (a.kind, a.every)).collect();
++        assert_eq!(
++            orders,
++            [
++                (Kind::Use, Every::Held),
++                (Kind::Attack, Every::Ticks(12))
++            ],
++            "a single jump is not brought back"
++        );
++        assert!(back.sneak && !back.sprint);
++        assert_eq!((back.forward, back.strafe), (-1.0, 0.0));
++    }
++
++    #[test]
++    fn a_damaged_save_gives_an_idle_bot() {
++        let back = Controls::load(&json!({"actions": [{"action": "fly", "every": 1}, 3], "forward": "x"}));
++        assert!(back.actions.is_empty());
++        assert_eq!(back.forward, 0.0);
++    }
++}
+diff --git a/crates/horizon-client/src/game/administration/commands/trio_habits.rs b/crates/horizon-client/src/game/administration/commands/trio_habits.rs
+new file mode 100644
+index 0000000..5f8d421
+--- /dev/null
++++ b/crates/horizon-client/src/game/administration/commands/trio_habits.rs
+@@ -0,0 +1,318 @@
++//! PCL Trio: what bots do unasked, each switched on by its word in `trio-bot-habits` (server.properties),
++//! written from the documented behaviour of the Carpet rules named here:
++//! - `refill` (fakePlayerAutoReplenishment): a hand that runs low takes more of the same from the bag;
++//! - `shulkers` (fakePlayerAutoReplenishmentFormShulkerBox): and from shulker boxes in the bag;
++//! - `tools` (fakePlayerAutoReplaceTool): a broken tool is replaced by one of its kind, one with Mending
++//!   before it breaks;
++//! - `fish` (fakePlayerAutoFish): reels in a bite and casts again;
++//! - `sleep` (FakePlayerAutoSleep): an idle bot goes to a bed in reach when it can.
++use super::{
++    Game,
++    items::Component,
++    trio_actions::Controls,
++};
++use horizon_client::{items::ItemStack, lan::trio_bots::habits};
++use mod_api::Hand;
++
++/// A Mending tool is put away with this many uses left.
++const SPARE: i32 = 10;
++/// Ticks from the catch to the next cast.
++const CAST_AFTER: u32 = 10;
++/// Ticks between two looks for a bed.
++const BED_EVERY: u32 = 40;
++
++#[derive(Default)]
++pub(super) struct Habits {
++    /// The kind of tool last seen in the hotbar slot in hand.
++    tool: Option<(usize, &'static str)>,
++    /// Ticks to the next cast, after a catch.
++    cast: Option<u32>,
++    bed: u32,
++}
++
++/// The kinds of tool that stand in for each other.
++fn tool_kind(item: &str) -> Option<&'static str> {
++    // `pickaxe` before `axe`: both end the same.
++    [
++        "_pickaxe",
++        "_axe",
++        "_shovel",
++        "_hoe",
++        "_sword",
++        "_spear",
++        ":shears",
++        ":fishing_rod",
++        ":bow",
++        ":crossbow",
++        ":trident",
++        ":mace",
++        ":flint_and_steel",
++        ":brush",
++    ]
++    .into_iter()
++    .find(|kind| item.ends_with(kind))
++}
++
++/// How few of a stack of `max` make a hand look for more.
++fn runs_low(count: u32, max: u32) -> bool {
++    max > 1 && count <= (max / 8).max(1)
++}
++
++/// Moves up to `want` of `held`'s kind out of `from`; how many came.
++fn take(from: &mut Option<ItemStack>, held: &ItemStack, want: u32) -> u32 {
++    let Some(stack) = from
++        .as_mut()
++        .filter(|s| s.same_item_same_components(held))
++    else {
++        return 0;
++    };
++    let taken = want.min(stack.count);
++    stack.count -= taken;
++    if stack.count == 0 {
++        *from = None;
++    }
++    taken
++}
++
++impl Game<'_> {
++    /// One tick, before the bot's orders.
++    pub(super) fn trio_habits(&mut self, conn: u32, state: &mut Habits, controls: &mut Controls) {
++        let on = habits();
++        if on.refill {
++            self.trio_refill(conn, on.shulkers);
++        }
++        if on.tools {
++            self.trio_tools(conn, state);
++        }
++        if on.fish {
++            self.trio_fish(conn, state, controls);
++        }
++        if on.sleep {
++            self.trio_sleep(conn, state, controls);
++        }
++    }
++
++    fn trio_refill(&mut self, conn: u32, shulkers: bool) {
++        for off in [false, true] {
++            let Some(held) = self.trio_held(conn, off).cloned() else {
++                continue;
++            };
++            let max = self.stack_max_size(&held);
++            if !runs_low(held.count, max) {
++                continue;
++            }
++            let Some(host) = self.lan.as_mut() else {
++                return;
++            };
++            let Some(gi) = host.hub.guests.connection_index(conn) else {
++                return;
++            };
++            host.hub.guests.update(gi, |g| {
++                let hand = g.selected;
++                let mut got = 0;
++                for (i, slot) in g.inventory.iter_mut().enumerate() {
++                    if off || i != hand {
++                        got += take(slot, &held, max - held.count - got);
++                    }
++                }
++                if shulkers {
++                    for slot in g.inventory.iter_mut().flatten() {
++                        // Not from stacked boxes: what one lost, all of them would.
++                        if held.count + got == max
++                            || slot.count != 1
++                            || !slot.item.ends_with("shulker_box")
++                        {
++                            continue;
++                        }
++                        let mut inside = Component::Container.items(slot);
++                        let before = got;
++                        for stack in &mut inside {
++                            got += take(stack, &held, max - held.count - got);
++                        }
++                        if got > before {
++                            Component::Container.store(slot, inside);
++                        }
++                    }
++                }
++                let in_hand = if off {
++                    g.offhand.as_mut()
++                } else {
++                    g.inventory[hand].as_mut()
++                };
++                if let Some(stack) = in_hand {
++                    stack.count += got;
++                }
++            });
++        }
++    }
++
++    /// Uses left in a tool; none for what does not wear out.
++    fn trio_uses_left(&self, stack: &ItemStack) -> Option<i32> {
++        let items = self.items();
++        horizon_client::stations::is_damageable(items, stack).then(|| {
++            horizon_client::stations::max_damage(items, stack)
++                - i32::try_from(stack.damage).unwrap_or(i32::MAX)
++        })
++    }
++
++    fn trio_tools(&mut self, conn: u32, state: &mut Habits) {
++        let Some(selected) = self.command_guest(conn).map(|g| g.selected) else {
++            return;
++        };
++        let kind = match self.trio_held(conn, false) {
++            Some(held) => {
++                state.tool = tool_kind(&held.item).map(|kind| (selected, kind));
++                // Mending would be lost with the tool: put it away while it can still be mended.
++                let worn = held.enchantment_level("minecraft:mending") > 0
++                    && self.trio_uses_left(held).is_some_and(|left| left <= SPARE);
++                match state.tool {
++                    Some((_, kind)) if worn => kind,
++                    _ => return,
++                }
++            }
++            // Broken: only in the hand it was in.
++            None => match state.tool.take() {
++                Some((slot, kind)) if slot == selected => kind,
++                _ => return,
++            },
++        };
++        let spare = self.command_guest(conn).and_then(|g| {
++            g.inventory.iter().enumerate().position(|(i, stack)| {
++                i != selected
++                    && stack.as_ref().is_some_and(|s| {
++                        tool_kind(&s.item) == Some(kind)
++                            && self.trio_uses_left(s).is_none_or(|left| left > SPARE)
++                    })
++            })
++        });
++        if let Some(spare) = spare
++            && let Some(host) = self.lan.as_mut()
++            && let Some(gi) = host.hub.guests.connection_index(conn)
++        {
++            host.hub
++                .guests
++                .update(gi, |g| g.inventory.swap(selected, spare));
++            state.tool = Some((selected, kind));
++        }
++    }
++
++    fn trio_fish(&mut self, conn: u32, state: &mut Habits, controls: &mut Controls) {
++        let rod = [false, true].iter().any(|off| {
++            self.trio_held(conn, *off)
++                .is_some_and(|s| s.item.ends_with(":fishing_rod"))
++        });
++        if !rod {
++            state.cast = None;
++            return;
++        }
++        let bites = self
++            .as_guest(conn, |g| g.local_fishing_hook().map(|hook| hook.1))
++            .flatten();
++        match (bites, state.cast) {
++            // Someone has to throw it out first: `/player NAME use once`.
++            (Some(true), _) => {
++                controls.use_delay = 0;
++                self.trio_use(conn, controls);
++                state.cast = Some(CAST_AFTER);
++            }
++            (Some(false), _) => state.cast = None,
++            (None, Some(0)) => {
++                controls.use_delay = 0;
++                self.trio_use(conn, controls);
++                state.cast = None;
++            }
++            (None, Some(n)) => state.cast = Some(n - 1),
++            (None, None) => {}
++        }
++    }
++
++    fn trio_sleep(&mut self, conn: u32, state: &mut Habits, controls: &Controls) {
++        state.bed = state.bed.saturating_sub(1);
++        if state.bed > 0 || controls.busy() || state.cast.is_some() {
++            return;
++        }
++        state.bed = BED_EVERY;
++        let Some(at) = self.command_guest(conn).map(|g| g.position) else {
++            return;
++        };
++        let feet = at.map(|v| v.floor() as i32);
++        let mut beds: Vec<[i32; 3]> = Vec::new();
++        for y in -1..=2 {
++            for x in -2..=2 {
++                for z in -2..=2 {
++                    let pos = [feet[0] + x, feet[1] + y, feet[2] + z];
++                    if self.is_bed(self.world.block(pos[0], pos[1], pos[2]))
++                        // Never in a level where beds explode.
++                        && self.bed_can_sleep_now(pos)
++                    {
++                        beds.push(pos);
++                    }
++                }
++            }
++        }
++        let far = |p: &[i32; 3]| (0..3).map(|i| (p[i] - feet[i]).pow(2)).sum::<i32>();
++        beds.sort_by_key(far);
++        for pos in beds {
++            let Some(gi) = self.guest_index(conn) else {
++                return;
++            };
++            let hit = crate::game::Hit {
++                pos,
++                face: [0, 1, 0],
++                point: [
++                    f64::from(pos[0]) + 0.5,
++                    f64::from(pos[1]) + 0.5,
++                    f64::from(pos[2]) + 0.5,
++                ],
++                inside: false,
++            };
++            let _ = self.guest_use_item_on(conn, gi, hit, Hand::Main);
++            if self.command_guest(conn).is_some_and(|g| g.sleeping) {
++                return;
++            }
++        }
++    }
++}
++
++impl Controls {
++    /// Whether the bot has something to do.
++    pub(super) fn busy(&self) -> bool {
++        self.ordered()
++            || self.forward != 0.0
++            || self.strafe != 0.0
++            || self.sneak
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_pickaxe_is_no_axe() {
++        assert_eq!(tool_kind("minecraft:iron_pickaxe"), Some("_pickaxe"));
++        assert_eq!(tool_kind("minecraft:iron_axe"), Some("_axe"));
++        assert_eq!(tool_kind("minecraft:crossbow"), Some(":crossbow"));
++        assert_eq!(tool_kind("minecraft:dirt"), None);
++    }
++
++    #[test]
++    fn a_hand_looks_for_more_before_it_is_empty() {
++        assert!(runs_low(8, 64) && !runs_low(9, 64));
++        assert!(runs_low(2, 16) && !runs_low(3, 16));
++        assert!(!runs_low(1, 1), "a sword is not refilled");
++    }
++
++    #[test]
++    fn taking_leaves_the_rest_and_other_items() {
++        let held = ItemStack::new("minecraft:stone", 8);
++        let mut from = Some(ItemStack::new("minecraft:stone", 60));
++        assert_eq!(take(&mut from, &held, 56), 56);
++        assert_eq!(from.as_ref().map(|s| s.count), Some(4));
++        assert_eq!(take(&mut from, &held, 56), 4);
++        assert_eq!(from, None);
++        let mut other = Some(ItemStack::new("minecraft:dirt", 5));
++        assert_eq!(take(&mut other, &held, 56), 0);
++        assert_eq!(other.map(|s| s.count), Some(5));
++    }
++}
+diff --git a/crates/horizon-client/src/game/administration/commands/trio_player.rs b/crates/horizon-client/src/game/administration/commands/trio_player.rs
+new file mode 100644
+index 0000000..b42061f
+--- /dev/null
++++ b/crates/horizon-client/src/game/administration/commands/trio_player.rs
+@@ -0,0 +1,569 @@
++//! PCL Trio: `/player NAME ...`, written from the documented behaviour of Carpet's command. The bots are
++//! clients inside the server (`lan/trio_bots.rs`); this file starts them, puts them where the command was
++//! run, passes on what they are told to do (`trio_actions.rs`), brings them back after a restart and takes
++//! them out. In the tree only when `trio-bots` is set in server.properties (`command::vanilla::set_trio_bots`).
++use super::{
++    Arg, CommandError, Context, Dim, Game, R,
++    trio_actions::{Controls, Every, Kind},
++    trio_habits::Habits,
++};
++use horizon_client::{
++    lan::{
++        data::component_nbt,
++        trio_bots::{Bot, Push, Step},
++    },
++    text::Text,
++};
++use horizon_protocol::packets::play::{self, Clientbound as C, Serverbound as S};
++use serde_json::{Value, json};
++
++/// The bots of a world and their orders, in its folder.
++const SAVED: &str = "trio_bots.json";
++/// What `/player NAME mount` looks for, nearest first within 3 blocks.
++const MOUNTS: [&str; 9] = [
++    "minecraft:minecart",
++    "#minecraft:boat",
++    "minecraft:horse",
++    "minecraft:donkey",
++    "minecraft:mule",
++    "minecraft:skeleton_horse",
++    "minecraft:camel",
++    "minecraft:strider",
++    "minecraft:happy_ghast",
++];
++
++/// Where a bot goes once it is in the world.
++struct Place {
++    dimension: &'static str,
++    position: [f64; 3],
++    rotation: [f32; 2],
++}
++
++struct TrioBot {
++    bot: Bot,
++    /// Not in its place yet.
++    place: Option<Place>,
++    /// Who asked for it (a guest's connection), told when it fails.
++    owner: Option<u32>,
++    /// Its own velocity, which a client keeps and the server does not.
++    velocity: [f64; 3],
++    controls: Controls,
++    habits: Habits,
++}
++
++/// The server's bots.
++#[derive(Default)]
++pub(in crate::game) struct TrioBots {
++    bots: Vec<TrioBot>,
++    /// Who they are, also while `bots` is out being worked on.
++    uuids: Vec<u128>,
++    /// The saved ones have been asked back.
++    restored: bool,
++    /// Who is there or what they do changed since the file was written.
++    changed: bool,
++}
++
++impl TrioBots {
++    pub(super) fn has(&self, uuid: u128) -> bool {
++        self.uuids.contains(&uuid)
++    }
++    pub(super) fn is_empty(&self) -> bool {
++        self.uuids.is_empty()
++    }
++    #[cfg(test)]
++    pub(super) fn add_for_test(&mut self, uuid: u128) {
++        self.uuids.push(uuid);
++    }
++}
++
++fn failure(message: impl Into<String>) -> CommandError {
++    CommandError::new(Text::literal(message.into()))
++}
++
++/// Yaw and pitch from `eye` to `at` (`Entity.lookAt`).
++fn look_at(eye: [f64; 3], at: [f64; 3]) -> (f32, f32) {
++    let [dx, dy, dz] = std::array::from_fn(|i| at[i] - eye[i]);
++    (
++        (dz.atan2(dx).to_degrees() - 90.0) as f32,
++        -(dy.atan2(dx.hypot(dz)).to_degrees()) as f32,
++    )
++}
++
++impl Game<'_> {
++    pub(super) fn cmd_trio_player(&mut self, id: &str, ctx: &Context) -> R<i32> {
++        let name = match ctx.get("name") {
++            Some(Arg::Str(name)) => name.clone(),
++            _ => return Err(failure("No player name")),
++        };
++        let id = id.strip_prefix("trio.player.").unwrap_or(id);
++        if id == "spawn" {
++            return self.trio_spawn(&name, ctx);
++        }
++        let index = self
++            .cmds
++            .trio
++            .bots
++            .iter()
++            .position(|b| b.bot.name.eq_ignore_ascii_case(&name))
++            .ok_or_else(|| failure(format!("{name} is not a bot")))?;
++        let uuid = self.cmds.trio.bots[index].bot.uuid;
++        let conn = self
++            .lan
++            .as_ref()
++            .and_then(|host| host.hub.guests.iter().find(|g| g.uuid == uuid && g.placed))
++            .map(|g| g.conn)
++            .ok_or_else(|| failure(format!("{name} is still joining")))?;
++        if id == "kill" {
++            if let Some(host) = self.lan.as_mut() {
++                host.hub.kick(
++                    conn,
++                    component_nbt(&Text::literal("Bot removed").component()),
++                );
++            }
++            self.feedback(Text::literal(format!("Removed {name}")));
++            return Ok(1);
++        }
++        // Out of the list while it is worked on: what it does can run commands.
++        let mut entry = self.cmds.trio.bots.remove(index);
++        let done = self.trio_order(id, ctx, conn, &mut entry);
++        self.cmds.trio.bots.insert(index, entry);
++        self.cmds.trio.changed = true;
++        done
++    }
++
++    fn trio_spawn(&mut self, name: &str, ctx: &Context) -> R<i32> {
++        if !horizon_client::lan::trio_bots::valid_name(name) {
++            return Err(failure(format!(
++                "{name} is not a player name: 3 to 16 letters, digits or _"
++            )));
++        }
++        let place = Place {
++            dimension: self.source_level().id(),
++            position: match ctx.get("position") {
++                Some(_) => self
++                    .position_arg(ctx, "position")
++                    .ok_or_else(|| failure("No position"))?,
++                None => self.source_position(),
++            },
++            rotation: self.source_rotation(),
++        };
++        let owner = self.lan_acting;
++        self.trio_join(name, Some(place), owner, Controls::default())?;
++        self.feedback(Text::literal(format!("{name} is joining")));
++        Ok(1)
++    }
++
++    /// Starts a bot; without a place it stays where its saved data puts it.
++    fn trio_join(
++        &mut self,
++        name: &str,
++        place: Option<Place>,
++        owner: Option<u32>,
++        controls: Controls,
++    ) -> R<()> {
++        let host = self
++            .lan
++            .as_ref()
++            .ok_or_else(|| failure("This world has no server to join"))?;
++        // A name in use, by a person or a bot, in any level.
++        if host
++            .hub
++            .guests
++            .iter()
++            .any(|g| g.name.eq_ignore_ascii_case(name))
++            || self
++                .cmds
++                .trio
++                .bots
++                .iter()
++                .any(|b| b.bot.name.eq_ignore_ascii_case(name))
++        {
++            return Err(failure(format!("{name} is already online")));
++        }
++        let view_distance = host.hub.config.view_distance;
++        let bot = host
++            .hub
++            .lan
++            .connect_local()
++            .and_then(|pipe| Bot::start(pipe, name, view_distance))
++            .map_err(|e| failure(format!("{name} can't join: {e}")))?;
++        self.cmds.trio.uuids.push(bot.uuid);
++        self.cmds.trio.bots.push(TrioBot {
++            bot,
++            place,
++            owner,
++            velocity: [0.0; 3],
++            controls,
++            habits: Habits::default(),
++        });
++        self.cmds.trio.changed = true;
++        Ok(())
++    }
++
++    /// Everything but `spawn` and `kill`.
++    fn trio_order(
++        &mut self,
++        id: &str,
++        ctx: &Context,
++        conn: u32,
++        entry: &mut TrioBot,
++    ) -> R<i32> {
++        let said = |word: &str| ctx.literals.iter().any(|l| l == word);
++        if let Some(kind) = Kind::named(id) {
++            if kind == Kind::DropStack && said("all") {
++                return Ok(self.trio_drop_all(conn));
++            }
++            let every = match ctx.get("ticks") {
++                Some(Arg::Int(n)) => Every::Ticks(u32::try_from(*n).unwrap_or(1).max(1)),
++                _ if said("continuous") => Every::Held,
++                _ => Every::Once,
++            };
++            entry.controls.order(kind, every);
++            return Ok(1);
++        }
++        let controls = &mut entry.controls;
++        match id {
++            "stop" => self.trio_stop(conn, controls),
++            "sneak" => (controls.sneak, controls.sprint) = (true, false),
++            "unsneak" => controls.sneak = false,
++            "sprint" => (controls.sprint, controls.sneak) = (true, false),
++            "unsprint" => controls.sprint = false,
++            "move" => match ctx.literals.last().map(String::as_str) {
++                Some("forward") => controls.forward = 1.0,
++                Some("backward") => controls.forward = -1.0,
++                Some("left") => controls.strafe = 1.0,
++                Some("right") => controls.strafe = -1.0,
++                // `/player NAME move`: stand still.
++                _ => (controls.forward, controls.strafe) = (0.0, 0.0),
++            },
++            "hotbar" => {
++                let slot = Self::int(ctx, "slot").unwrap_or(1) - 1;
++                self.lan_guest_packet(
++                    conn,
++                    S::SetCarriedItem(play::SetCarriedItem { slot: slot as i16 }),
++                );
++            }
++            "look" | "turn" => self.trio_look(id, ctx, conn)?,
++            "mount" => {
++                let name = entry.bot.name.clone();
++                let kinds: &[&str] = if said("anything") {
++                    &["!minecraft:player"]
++                } else {
++                    &MOUNTS
++                };
++                let Some(guest) = self.lan.as_ref().and_then(|host| host.hub.guest(conn)) else {
++                    return Err(failure(format!("{name} is gone")));
++                };
++                let (level, [x, y, z]) = (Dim::from_name(guest.dimension).id(), guest.position);
++                // Not `execute at`: a forked command hides that it failed.
++                let mounted = kinds.iter().any(|kind| {
++                    self.run_console_command(
++                        &format!(
++                            "execute in {level} run ride {name} mount @e[type={kind},x={x:.4},y={y:.4},z={z:.4},distance=..3,sort=nearest,limit=1]"
++                        ),
++                        false,
++                    )
++                    .0
++                });
++                if !mounted {
++                    return Err(failure(format!("{name} found nothing to ride")));
++                }
++            }
++            "dismount" => {
++                let line = format!("ride {} dismount", entry.bot.name);
++                if !self.run_console_command(&line, false).0 {
++                    return Err(failure(format!("{} rides nothing", entry.bot.name)));
++                }
++            }
++            _ => return Err(failure("Unknown order")),
++        }
++        Ok(1)
++    }
++
++    fn trio_look(&mut self, id: &str, ctx: &Context, conn: u32) -> R<()> {
++        let at = match ctx.get("position") {
++            Some(_) => self.position_arg(ctx, "position"),
++            None => None,
++        };
++        let number = |name: &str| match ctx.get(name) {
++            Some(Arg::Float(v)) => Some(*v),
++            _ => None,
++        };
++        let given = number("yaw").zip(number("pitch"));
++        let Some(host) = self.lan.as_mut() else {
++            return Err(failure("The bot is gone"));
++        };
++        let Some(gi) = host.hub.guests.connection_index(conn) else {
++            return Err(failure("The bot is gone"));
++        };
++        let guest = &host.hub.guests[gi];
++        let (yaw, pitch) = (guest.yaw, guest.pitch);
++        let to = match (id, at, given) {
++            (_, Some(at), _) => look_at(guest.eye(), at),
++            ("turn", _, Some((y, p))) => (yaw + y, pitch + p),
++            (_, _, Some(given)) => given,
++            _ => match ctx.literals.last().map(String::as_str) {
++                Some("south") => (0.0, 0.0),
++                Some("west") => (90.0, 0.0),
++                Some("north") => (180.0, 0.0),
++                Some("east") => (-90.0, 0.0),
++                Some("up") => (yaw, -90.0),
++                Some("down") => (yaw, 90.0),
++                Some("left") => (yaw - 90.0, pitch),
++                Some("right") => (yaw + 90.0, pitch),
++                Some("back") => (yaw + 180.0, pitch),
++                _ => return Err(failure("No direction")),
++            },
++        };
++        host.hub.snap_rotation(gi, Some(to));
++        Ok(())
++    }
++
++    /// Everything the bot carries, thrown at its feet; the number of stacks.
++    fn trio_drop_all(&mut self, conn: u32) -> i32 {
++        let Some(host) = self.lan.as_mut() else {
++            return 0;
++        };
++        let Some(gi) = host.hub.guests.connection_index(conn) else {
++            return 0;
++        };
++        let stacks: Vec<_> = host.hub.guests.update(gi, |g| {
++            g.inventory
++                .iter_mut()
++                .chain(g.armor.iter_mut())
++                .chain([&mut g.offhand])
++                .filter_map(Option::take)
++                .collect()
++        });
++        host.hub.send_inventory(gi);
++        let count = stacks.len() as i32;
++        self.drop_guest_items(gi, stacks);
++        count
++    }
++
++    /// Once a server tick, between the console's lines and the tick: puts bots that have joined in their
++    /// places, lets them act and move, and forgets those that left.
++    pub(in crate::game) fn tick_trio_bots(&mut self) {
++        if !self.cmds.trio.restored {
++            self.cmds.trio.restored = true;
++            if horizon_client::command::vanilla::trio_bots_on() {
++                self.trio_restore();
++            }
++        }
++        if self.cmds.trio.bots.is_empty() && !self.cmds.trio.changed {
++            return;
++        }
++        for mut entry in std::mem::take(&mut self.cmds.trio.bots) {
++            if entry.bot.ended() {
++                self.cmds.trio.changed = true;
++                self.cmds.trio.uuids.retain(|uuid| *uuid != entry.bot.uuid);
++                if let Some(error) = entry.bot.take_error() {
++                    self.trio_report(
++                        entry.owner,
++                        &format!("Bot {} left: {error}", entry.bot.name),
++                    );
++                }
++                continue;
++            }
++            let conn = self.lan.as_ref().and_then(|host| {
++                host.hub
++                    .guests
++                    .iter()
++                    .find(|g| g.uuid == entry.bot.uuid && g.placed)
++                    .map(|g| g.conn)
++            });
++            if let Some(conn) = conn {
++                match entry.place.take() {
++                    // Its connection still has to hear of the teleport before it moves.
++                    Some(place) => self.trio_place(&entry, &place),
++                    None => self.trio_turn(conn, &mut entry),
++                }
++            }
++            self.cmds.trio.bots.push(entry);
++        }
++        self.trio_views_tick();
++        if std::mem::take(&mut self.cmds.trio.changed) {
++            self.trio_save();
++        }
++    }
++
++    fn trio_place(&mut self, entry: &TrioBot, place: &Place) {
++        let (name, [x, y, z], [yaw, pitch]) = (&entry.bot.name, place.position, place.rotation);
++        // Bots play in survival, whatever the server's default mode is.
++        for line in [
++            format!("gamemode survival {name}"),
++            format!(
++                "execute in {} run tp {name} {x:.4} {y:.4} {z:.4} {yaw:.2} {pitch:.2}",
++                place.dimension
++            ),
++        ] {
++            if !self.run_console_command(&line, false).0 {
++                self.trio_report(entry.owner, &format!("Bot {name}: {line} failed"));
++            }
++        }
++    }
++
++    /// One tick of a bot in the world, with its level in place: its orders, then its movement.
++    fn trio_turn(&mut self, conn: u32, entry: &mut TrioBot) {
++        let Some(guest) = self.lan.as_ref().and_then(|host| host.hub.guest(conn)) else {
++            return;
++        };
++        let (dimension, dead, sleeping, [x, _, z]) = (
++            Dim::from_name(guest.dimension),
++            guest.dead,
++            guest.sleeping,
++            guest.position,
++        );
++        let back = self.enter_command_level(dimension);
++        let chunk = ((x.floor() as i32) >> 4, (z.floor() as i32) >> 4);
++        // A client waits for its chunk too.
++        let ready = self.dim == dimension && self.world.chunks.contains_key(&chunk);
++        let step = if !ready || dead || !entry.bot.playing() {
++            None
++        } else if sleeping {
++            // An order gets it up (`ServerboundPlayerCommandPacket.STOP_SLEEPING`).
++            if entry.controls.busy() {
++                self.lan_guest_packet(
++                    conn,
++                    S::PlayerCommand(play::PlayerCommand {
++                        id: 0,
++                        action: 0,
++                        data: 0,
++                    }),
++                );
++            }
++            None
++        } else {
++            self.trio_habits(conn, &mut entry.habits, &mut entry.controls);
++            self.trio_actions(conn, &entry.bot, &mut entry.controls);
++            self.trio_step(conn, entry)
++        };
++        if let Some(back) = back {
++            self.enter_command_level(back);
++        }
++        if step.is_none() {
++            entry.velocity = [0.0; 3];
++        }
++        let c = &entry.controls;
++        entry.bot.tick(
++            step,
++            u8::from(c.forward > 0.0)
++                | u8::from(c.forward < 0.0) << 1
++                | u8::from(c.strafe > 0.0) << 2
++                | u8::from(c.strafe < 0.0) << 3
++                | u8::from(c.jump) << 4
++                | u8::from(c.sneak) << 5
++                | u8::from(c.sprint) << 6,
++        );
++    }
++
++    /// What a client's movement does in a tick with the held keys: walking, gravity, water, pushes,
++    /// collisions. None while the bot can't move by itself: dead or riding.
++    fn trio_step(&mut self, conn: u32, entry: &mut TrioBot) -> Option<Step> {
++        for push in entry.bot.take_pushes() {
++            entry.velocity = match push {
++                Push::Set(v) => v,
++                Push::Add(v) => std::array::from_fn(|i| entry.velocity[i] + v[i]),
++            };
++        }
++        let guest = self.lan.as_ref()?.hub.guest(conn)?;
++        let (yaw, pitch) = (guest.yaw, guest.pitch);
++        let player = self.native_player_by_name(&entry.bot.name)?;
++        let mut input = mod_api::PlayerInput::default();
++        input.forward = entry.controls.forward;
++        input.strafe = entry.controls.strafe;
++        input.jump = entry.controls.jump;
++        input.sneak = entry.controls.sneak;
++        input.sprint = entry.controls.sprint;
++        input.yaw = yaw;
++        input.pitch = pitch;
++        input.velocity = Some(entry.velocity);
++        let reached = self.player_simulate_move(player, input)?;
++        entry.velocity = reached.velocity;
++        Some(Step {
++            position: reached.position,
++            yaw,
++            pitch,
++            on_ground: reached.on_ground,
++            horizontal_collision: reached.horizontal_collision,
++            sprinting: reached.sprinting,
++        })
++    }
++
++    /// The bots of the last run rejoin where their player data has them, with their orders.
++    fn trio_restore(&mut self) {
++        let path = self.world_root.join(SAVED);
++        let Ok(text) = std::fs::read_to_string(&path) else {
++            return;
++        };
++        let saved: Value = match serde_json::from_str(&text) {
++            Ok(saved) => saved,
++            Err(e) => {
++                self.trio_report(None, &format!("{SAVED} can't be read: {e}"));
++                return;
++            }
++        };
++        for bot in saved["bots"].as_array().into_iter().flatten() {
++            let Some(name) = bot["name"]
++                .as_str()
++                .filter(|n| horizon_client::lan::trio_bots::valid_name(n))
++            else {
++                continue;
++            };
++            if let Err(e) = self.trio_join(name, None, None, Controls::load(&bot["orders"])) {
++                self.trio_report(None, &e.message.plain());
++            }
++        }
++    }
++
++    fn trio_save(&mut self) {
++        let bots: Vec<Value> = self
++            .cmds
++            .trio
++            .bots
++            .iter()
++            .map(|b| json!({"name": b.bot.name, "orders": b.controls.save()}))
++            .collect();
++        let path = self.world_root.join(SAVED);
++        let new = path.with_extension("json.new");
++        let text = format!("{:#}\n", json!({ "bots": bots }));
++        // Whole or not at all: a server that stops in between keeps the old list.
++        if let Err(e) = std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, &path)) {
++            self.trio_report(None, &format!("{SAVED} can't be written: {e}"));
++        }
++    }
++
++    fn trio_report(&mut self, owner: Option<u32>, message: &str) {
++        super::super::dedicated::log("WARN", message);
++        if let Some(host) = &self.lan
++            && let Some(guest) = owner.and_then(|conn| host.hub.guest(conn))
++        {
++            guest.send(&C::SystemChat(play::SystemChat {
++                content: component_nbt(&Text::literal(message).component()),
++                overlay: false,
++            }));
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn looks_where_vanilla_does() {
++        let eye = [0.0, 1.62, 0.0];
++        // South is yaw 0, west 90, north 180, east -90; up is a negative pitch.
++        for (at, yaw, pitch) in [
++            ([0.0, 1.62, 5.0], 0.0, 0.0),
++            ([-5.0, 1.62, 0.0], 90.0, 0.0),
++            ([5.0, 1.62, 0.0], -90.0, 0.0),
++            ([0.0, 6.62, 5.0], 0.0, -45.0),
++        ] {
++            let (y, p) = look_at(eye, at);
++            assert!((y - yaw).abs() < 1.0e-3, "{at:?}: yaw {y}");
++            assert!((p - pitch).abs() < 1.0e-3, "{at:?}: pitch {p}");
++        }
++        assert!((look_at(eye, [0.0, 1.62, -5.0]).0.abs() - 180.0).abs() < 1.0e-3);
++    }
++}
+diff --git a/crates/horizon-client/src/game/administration/commands/trio_view.rs b/crates/horizon-client/src/game/administration/commands/trio_view.rs
+new file mode 100644
+index 0000000..b877640
+--- /dev/null
++++ b/crates/horizon-client/src/game/administration/commands/trio_view.rs
+@@ -0,0 +1,427 @@
++//! PCL Trio: looking into a bot. A right click on one opens what it carries as a chest of five rows (head,
++//! chest, legs, feet and off hand, then the bag, then the hotbar), a sneaking one its ender chest.
++//!
++//! The menu works on a stand-in chest under a key no block has, as a chest boat's does. The bot goes on
++//! living meanwhile, so the stand-in is never the truth: it is filled from the bot right before every click
++//! and once a tick, and what the click changed is written back right after it, all on the server's thread
++//! with nothing in between. Closing writes nothing.
++use super::{Game, items::Slot};
++use crate::game::minecarts::CART_KEY_Y;
++use horizon_client::{
++    containers::BlockEntity,
++    items::ItemStack,
++    lan::{data::component_nbt, menu::Slots},
++    text::Text,
++};
++use horizon_core::geometry::Aabb;
++
++type Key = (i32, i32, i32);
++
++/// Which of a bot's things a menu shows: the `x` of its key. Beside the chest vehicles' own.
++const CARRIED: i32 = i32::MAX - 14;
++const ENDER: i32 = i32::MAX - 13;
++/// The slots of the first row nothing stands behind.
++const BLANK: std::ops::Range<usize> = 5..9;
++
++/// The bot's slot behind slot `i` of the menu.
++fn slot_behind(which: i32, i: usize) -> Option<Slot> {
++    Some(match (which, i) {
++        (ENDER, _) => Slot::Ender(i),
++        (_, 0..=3) => Slot::Armor(i),
++        (_, 4) => Slot::Offhand,
++        (_, i) if BLANK.contains(&i) => return None,
++        // The bag keeps vanilla's numbers, 9 to 35; the hotbar comes last, as in every menu.
++        (_, 9..=35) => Slot::Inv(i),
++        (_, i) => Slot::Inv(i - 36),
++    })
++}
++
++impl Game<'_> {
++    /// Whether the guest is one of ours.
++    pub(in crate::game) fn trio_is_bot(&self, conn: u32) -> bool {
++        self.lan
++            .as_ref()
++            .and_then(|host| host.hub.guest(conn))
++            .is_some_and(|g| self.cmds.trio.has(g.uuid))
++    }
++
++    /// The bot in the level in place whose entity id is `id`.
++    fn trio_bot_here(&self, id: i32) -> Option<u32> {
++        let host = self.lan.as_ref()?;
++        host.hub
++            .guests
++            .iter()
++            .find(|g| {
++                g.entity_id == id && host.hub.here(g) && !g.dead && self.cmds.trio.has(g.uuid)
++            })
++            .map(|g| g.conn)
++    }
++
++    /// The box a viewer has to stay near (`chest_vehicle_still_valid`).
++    pub(in crate::game) fn trio_view_bounds(&self, id: i32) -> Option<Aabb> {
++        let conn = self.trio_bot_here(id)?;
++        Some(self.lan.as_ref()?.hub.guest(conn)?.bounds())
++    }
++
++    /// A right click of `viewer` on the entity `id`: true when it is a bot and its menu opened.
++    pub(in crate::game) fn trio_click(&mut self, viewer: u32, id: i32) -> bool {
++        if self.cmds.trio.is_empty() {
++            return false;
++        }
++        let Some(bot) = self.trio_bot_here(id) else {
++            return false;
++        };
++        let Some(guest) = self.lan.as_ref().and_then(|host| host.hub.guest(viewer)) else {
++            return false;
++        };
++        if guest.spectator() || self.trio_is_bot(viewer) {
++            return false;
++        }
++        let which = if guest.sneaking { ENDER } else { CARRIED };
++        self.trio_open_view(viewer, bot, (which, CART_KEY_Y, id))
++    }
++
++    fn trio_open_view(&mut self, viewer: u32, bot: u32, key: Key) -> bool {
++        let Some(items) = self.trio_items(bot, key.0) else {
++            return false;
++        };
++        let name = self
++            .lan
++            .as_ref()
++            .and_then(|host| host.hub.guest(bot))
++            .map_or_else(String::new, |g| g.name.clone());
++        // In the viewer's own language.
++        let (menu, what) = if key.0 == ENDER {
++            ("minecraft:generic_9x3", "container.enderchest")
++        } else {
++            ("minecraft:generic_9x5", "container.inventory")
++        };
++        let title = Text::literal(format!("{name} - ")).append(Text::translate(what, &[]));
++        self.world
++            .block_entities
++            .insert(key, BlockEntity::Chest(items.clone()));
++        let opened = self
++            .open_player_window(viewer, mod_api::MenuReplace::InPlace, |host| {
++                let window = host.hub.open_container(
++                    viewer,
++                    menu,
++                    None,
++                    component_nbt(&title.component()),
++                    key,
++                    Slots::Block(key),
++                    items,
++                    None,
++                );
++                if key.0 != ENDER {
++                    host.hub.hide_menu_slots(viewer, BLANK.collect());
++                }
++                window
++            })
++            .is_some();
++        if !opened {
++            self.world.block_entities.remove(&key);
++        }
++        opened
++    }
++
++    /// The bot's things in the menu's order.
++    fn trio_items(&self, bot: u32, which: i32) -> Option<Vec<Option<ItemStack>>> {
++        let g = self.lan.as_ref()?.hub.guest(bot)?;
++        if which == ENDER {
++            return Some(g.ender_items.clone());
++        }
++        let mut items = g.armor.to_vec();
++        items.push(g.offhand.clone());
++        items.resize(BLANK.end, None);
++        items.extend(g.inventory[9..36].iter().cloned());
++        items.extend(g.inventory[..9].iter().cloned());
++        Some(items)
++    }
++
++    /// Fills the stand-in `key` from the bot. Nothing for any other menu's key.
++    pub(in crate::game) fn trio_view_pull(&mut self, key: Key) {
++        if key.1 != CART_KEY_Y || !matches!(key.0, CARRIED | ENDER) {
++            return;
++        }
++        let Some(now) = self
++            .trio_bot_here(key.2)
++            .and_then(|bot| self.trio_items(bot, key.0))
++        else {
++            return;
++        };
++        if let Some(BlockEntity::Chest(shown)) = self.world.block_entities.get_mut(&key)
++            && *shown != now
++        {
++            *shown = now;
++        }
++    }
++
++    /// Writes what a click just changed in the stand-in `key` back to the bot.
++    pub(in crate::game) fn trio_view_push(&mut self, key: Key) {
++        if key.1 != CART_KEY_Y || !matches!(key.0, CARRIED | ENDER) {
++            return;
++        }
++        let Some(bot) = self.trio_bot_here(key.2) else {
++            return;
++        };
++        let (Some(before), Some(BlockEntity::Chest(after))) = (
++            self.trio_items(bot, key.0),
++            self.world.block_entities.get(&key).cloned(),
++        ) else {
++            return;
++        };
++        let mut refused = Vec::new();
++        for (i, (old, new)) in before.into_iter().zip(after).enumerate() {
++            if old == new {
++                continue;
++            }
++            let Some(slot) = slot_behind(key.0, i) else {
++                refused.extend(new);
++                continue;
++            };
++            let slot = Slot::Guest(bot, Box::new(slot));
++            // Boots on the head: the slot is empty now, what was in it is in the viewer's hand, and the
++            // stack that does not belong there falls at the bot's feet.
++            if self.equipment_slot_accepts(&slot, &new) {
++                self.slot_set(&slot, new);
++            } else {
++                self.slot_set(&slot, None);
++                refused.extend(new);
++            }
++        }
++        if !refused.is_empty()
++            && let Some(gi) = self.guest_index(bot)
++        {
++            self.drop_guest_items(gi, refused);
++        }
++        self.trio_view_pull(key);
++    }
++
++    /// Once a tick: every open menu shows what its bot has now.
++    pub(super) fn trio_views_tick(&mut self) {
++        let Some(host) = self.lan.as_ref() else {
++            return;
++        };
++        let mut open: Vec<(super::Dim, Key)> = host
++            .hub
++            .guests
++            .iter()
++            .filter(|g| g.placed)
++            .filter_map(|g| match g.menu.as_ref()?.slots {
++                Slots::Block(key) if key.1 == CART_KEY_Y && matches!(key.0, CARRIED | ENDER) => {
++                    Some((super::Dim::from_name(g.dimension), key))
++                }
++                _ => None,
++            })
++            .collect();
++        open.dedup();
++        for (dim, key) in open {
++            let back = self.enter_command_level(dim);
++            if self.dim == dim {
++                self.trio_view_pull(key);
++            }
++            if let Some(back) = back {
++                self.enter_command_level(back);
++            }
++        }
++    }
++
++    /// The stack in the bot's main or off hand.
++    pub(super) fn trio_held(&self, conn: u32, off: bool) -> Option<&ItemStack> {
++        let g = self.command_guest(conn)?;
++        if off {
++            g.offhand.as_ref()
++        } else {
++            g.inventory.get(g.selected)?.as_ref()
++        }
++    }
++
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::game::native_guest_turn_tests::with_guests;
++    use horizon_client::chunk::Chunk;
++    use horizon_protocol::packets::play::{ContainerClick, ContainerClose, Serverbound as S};
++    use std::sync::Arc;
++
++    /// The viewer (guest 0) beside a bot (guest 1) in a loaded chunk, the bot's menu open.
++    fn viewing(ender: bool, check: impl FnOnce(&mut Game<'_>, u32, u32, Key)) {
++        with_guests(|game| {
++            for x in -1..=1 {
++                for z in -1..=1 {
++                    game.world
++                        .chunks
++                        .insert((x, z), Arc::new(Chunk::empty(x, z)));
++                }
++            }
++            let hub = &mut game.lan.as_mut().unwrap().hub;
++            let at = hub.guests[0].position;
++            let (viewer, bot) = (hub.guests[0].conn, hub.guests[1].conn);
++            hub.guests.update(0, |g| {
++                g.inventory.fill(None);
++                g.sneaking = ender;
++            });
++            let (uuid, id) = hub.guests.update(1, |g| {
++                g.position = [at[0] + 1.0, at[1], at[2]];
++                g.inventory.fill(None);
++                g.armor = Default::default();
++                g.offhand = None;
++                (g.uuid, g.entity_id)
++            });
++            game.cmds.trio.add_for_test(uuid);
++            assert!(game.trio_click(viewer, id), "the click opens the menu");
++            let which = if ender { ENDER } else { CARRIED };
++            check(game, viewer, bot, (which, CART_KEY_Y, id));
++        });
++    }
++    fn click(game: &mut Game<'_>, viewer: u32, slot: i16, input: i32) {
++        let menu = game.lan.as_ref().unwrap().hub.guest(viewer).unwrap();
++        let menu = menu.menu.as_ref().expect("the menu is open");
++        let (container, state) = (menu.window, menu.state);
++        game.lan_guest_packet(
++            viewer,
++            S::ContainerClick(ContainerClick {
++                container,
++                state,
++                slot,
++                button: 0,
++                input,
++                changed: Vec::new(),
++                carried: None,
++            }),
++        );
++    }
++    fn update<T>(
++        game: &mut Game<'_>,
++        conn: u32,
++        f: impl FnOnce(&mut horizon_client::lan::guest::Guest) -> T,
++    ) -> T {
++        let hub = &mut game.lan.as_mut().unwrap().hub;
++        let i = hub.guests.connection_index(conn).unwrap();
++        hub.guests.update(i, f)
++    }
++    fn count(game: &Game<'_>, conn: u32, item: &str) -> u32 {
++        let g = game.lan.as_ref().unwrap().hub.guest(conn).unwrap();
++        g.inventory
++            .iter()
++            .chain(&g.armor)
++            .chain(&g.ender_items)
++            .chain([&g.offhand, &g.carried])
++            .flatten()
++            .filter(|s| &*s.item == item)
++            .map(|s| s.count)
++            .sum()
++    }
++
++    #[test]
++    #[ignore = "daily"]
++    fn a_click_moves_the_bots_own_items_and_makes_none() {
++        viewing(false, |game, viewer, bot, _| {
++            update(game, bot, |g| {
++                g.inventory[9] = Some(ItemStack::new("minecraft:stone", 64));
++                g.inventory[0] = Some(ItemStack::new("minecraft:dirt", 5));
++            });
++            // Pick up the bag's first slot; shift-click the hotbar's first.
++            click(game, viewer, 9, 0);
++            assert_eq!(count(game, bot, "minecraft:stone"), 0);
++            assert_eq!(count(game, viewer, "minecraft:stone"), 64);
++            click(game, viewer, 36, 1);
++            assert_eq!(count(game, bot, "minecraft:dirt"), 0);
++            assert_eq!(count(game, viewer, "minecraft:dirt"), 5);
++            // Put it back, into the hotbar's last slot.
++            click(game, viewer, 44, 0);
++            let held = update(game, bot, |g| g.inventory[8].clone());
++            assert_eq!(held, Some(ItemStack::new("minecraft:stone", 64)));
++            assert_eq!(count(game, viewer, "minecraft:stone"), 0);
++        });
++    }
++
++    #[test]
++    #[ignore = "daily"]
++    fn what_the_bot_used_since_the_menu_was_filled_is_not_given_out() {
++        viewing(false, |game, viewer, bot, key| {
++            update(game, bot, |g| {
++                g.inventory[9] = Some(ItemStack::new("minecraft:stone", 64));
++            });
++            game.trio_view_pull(key);
++            // The bot places four before the click arrives.
++            update(game, bot, |g| {
++                g.inventory[9] = Some(ItemStack::new("minecraft:stone", 60));
++            });
++            click(game, viewer, 9, 1);
++            assert_eq!(count(game, bot, "minecraft:stone"), 0);
++            assert_eq!(count(game, viewer, "minecraft:stone"), 60);
++        });
++    }
++
++    #[test]
++    #[ignore = "daily"]
++    fn closing_writes_nothing_to_the_bot() {
++        viewing(false, |game, viewer, bot, key| {
++            update(game, bot, |g| {
++                g.inventory[9] = Some(ItemStack::new("minecraft:stone", 64));
++            });
++            game.trio_view_pull(key);
++            update(game, bot, |g| g.inventory[9] = None);
++            let container = update(game, viewer, |g| g.menu.as_ref().unwrap().window);
++            game.lan_guest_packet(viewer, S::ContainerClose(ContainerClose { container }));
++            assert_eq!(count(game, bot, "minecraft:stone"), 0);
++            assert!(!game.world.block_entities.contains_key(&key));
++        });
++    }
++
++    #[test]
++    #[ignore = "daily"]
++    fn armor_goes_where_it_belongs_and_blank_slots_take_nothing() {
++        viewing(false, |game, viewer, bot, _| {
++            update(game, viewer, |g| {
++                g.carried = Some(ItemStack::new("minecraft:iron_helmet", 1));
++            });
++            click(game, viewer, 6, 0);
++            assert_eq!(
++                count(game, viewer, "minecraft:iron_helmet"),
++                1,
++                "a blank slot"
++            );
++            click(game, viewer, 0, 0);
++            let worn = update(game, bot, |g| g.armor[0].clone());
++            assert_eq!(worn.map(|s| s.item), Some("minecraft:iron_helmet".into()));
++            // Boots do not go on the legs: they are dropped, not worn and not lost.
++            update(game, viewer, |g| {
++                g.carried = Some(ItemStack::new("minecraft:iron_boots", 1));
++            });
++            let dropped = game.dropped.len();
++            click(game, viewer, 2, 0);
++            assert_eq!(count(game, bot, "minecraft:iron_boots"), 0);
++            assert_eq!(count(game, viewer, "minecraft:iron_boots"), 0);
++            assert_eq!(game.dropped.len(), dropped + 1);
++        });
++    }
++
++    #[test]
++    #[ignore = "daily"]
++    fn sneaking_opens_the_ender_chest() {
++        viewing(true, |game, viewer, bot, _| {
++            update(game, bot, |g| {
++                g.ender_items[3] = Some(ItemStack::new("minecraft:diamond", 7));
++            });
++            click(game, viewer, 3, 1);
++            assert_eq!(count(game, bot, "minecraft:diamond"), 0);
++            assert_eq!(count(game, viewer, "minecraft:diamond"), 7);
++        });
++    }
++
++    #[test]
++    fn every_slot_is_shown_once() {
++        let mut seen = Vec::new();
++        for i in 0..45 {
++            if let Some(slot) = slot_behind(CARRIED, i) {
++                assert!(!seen.contains(&slot), "{slot:?}");
++                seen.push(slot);
++            }
++        }
++        assert_eq!(seen.len(), 41);
++    }
++}
+diff --git a/crates/horizon-client/src/game/interface/dedicated/mod.rs b/crates/horizon-client/src/game/interface/dedicated/mod.rs
+index c4ca5e8..870e6b9 100644
+--- a/crates/horizon-client/src/game/interface/dedicated/mod.rs
++++ b/crates/horizon-client/src/game/interface/dedicated/mod.rs
+@@ -1356,6 +1356,35 @@ pub(super) fn preflight(options: &mut Options) -> Result<bool> {
+     {
+         horizon_client::command::vanilla::set_horizon_commands(true);
+     }
++    // PCL Trio: `/player`, for everyone (`true`) or for operators (`ops`); off otherwise.
++    let bots = props
++        .raw
++        .get(horizon_client::command::vanilla::TRIO_BOTS_PROPERTY)
++        .map(|v| v.trim().to_ascii_lowercase());
++    if let Some(list) = props
++        .raw
++        .get(horizon_client::lan::trio_bots::Habits::PROPERTY)
++    {
++        let (habits, unknown) = horizon_client::lan::trio_bots::Habits::parse(list);
++        horizon_client::lan::trio_bots::set_habits(habits);
++        for word in unknown {
++            log("WARN", &format!("trio-bot-habits: unknown habit {word}"));
++        }
++    }
++    // Carpet's fastRedstoneDust, creativeNoClip and TIS's chatMessageLengthLimitUnlocked.
++    let trio = |key: &str| {
++        props
++            .raw
++            .get(key)
++            .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
++    };
++    horizon_world::level::set_fast_dust(trio("trio-fast-redstone"));
++    horizon_protocol::trio::SERVER.set(trio("trio-long-chat"), trio("trio-creative-no-clip"));
++    horizon_client::command::vanilla::set_trio_bots(match bots.as_deref() {
++        Some("true") => Some(horizon_client::command::vanilla::ALL),
++        Some("ops") => Some(horizon_client::command::vanilla::GAMEMASTERS),
++        _ => None,
++    });
+     props.store(&settings)?;
+     // `RegionFileVersion.configure`: the compression every region file this
+     // server writes uses, from `region-file-compression`. An unknown name is
+@@ -3140,6 +3169,7 @@ impl Game<'_> {
+                     self.hold_console_scatter(Vec::new(), None);
+                 }
+                 self.poll_server_control(&mut state);
++                self.tick_trio_bots();
+             }));
+             if let Err(payload) = prelude {
+                 crashed = Some(panic_message(payload.as_ref()));
+diff --git a/crates/horizon-client/src/game/network/lan_actions/interaction.rs b/crates/horizon-client/src/game/network/lan_actions/interaction.rs
+index 26c6026..1cb6346 100644
+--- a/crates/horizon-client/src/game/network/lan_actions/interaction.rs
++++ b/crates/horizon-client/src/game/network/lan_actions/interaction.rs
+@@ -1261,6 +1261,10 @@ impl Game<'_> {
+         } else {
+             return Err(ActionRefused::InvalidTarget);
+         }
++        // PCL Trio: a right click on a bot opens what it carries (`trio_view.rs`).
++        if hand == Hand::Main && self.trio_click(conn, id) {
++            return Ok(true);
++        }
+         // LeashFenceKnotEntity.interact: a knot has no entity here, only its fence.
+         if let Some(knot) = self.knot_at_id(id) {
+             let used = self
+diff --git a/crates/horizon-client/src/game/network/lan_actions/menus.rs b/crates/horizon-client/src/game/network/lan_actions/menus.rs
+index ac8715a..c694d90 100644
+--- a/crates/horizon-client/src/game/network/lan_actions/menus.rs
++++ b/crates/horizon-client/src/game/network/lan_actions/menus.rs
+@@ -812,7 +812,8 @@ impl Game<'_> {
+                     .iter()
+                     .find(|b| b.id as i32 == id)
+                     .map(|b| b.bounds())
+-            });
++            })
++            .or_else(|| self.trio_view_bounds(id));
+         bounds.is_some_and(|b| guest_within_entity_range(g, &b, 4.0))
+     }
+ }
+diff --git a/crates/horizon-client/src/game/network/lan_actions/packets.rs b/crates/horizon-client/src/game/network/lan_actions/packets.rs
+index 2e15e0c..6629d0f 100644
+--- a/crates/horizon-client/src/game/network/lan_actions/packets.rs
++++ b/crates/horizon-client/src/game/network/lan_actions/packets.rs
+@@ -968,6 +968,13 @@ impl Game<'_> {
+                     .as_ref()
+                     .filter(|m| m.window == p.container)
+                     .map(|m| m.slots);
++                // PCL Trio: a bot's menu shows a copy, made now and written back right after the click.
++                if let Some(Slots::Block(key)) = slots {
++                    self.trio_view_pull(key);
++                }
++                let Some(host) = self.lan.as_ref() else {
++                    return;
++                };
+                 let before = slots.and_then(|s| s.read(&self.world, &host.hub.guests[gi]));
+                 let (drops, observed) = self.lan_hub_click(conn, &p);
+                 // A click that changed the container's slots: BlockEntity.setChanged,
+@@ -983,6 +990,7 @@ impl Game<'_> {
+                 // A vehicle's menu edits the vehicle's own items.
+                 if let Some(Slots::Block(key)) = slots {
+                     self.store_cart_items(key);
++                    self.trio_view_push(key);
+                 }
+                 if let Some(observed) = observed {
+                     let mut spawned = Vec::with_capacity(drops.len());
+diff --git a/crates/horizon-client/src/lan/mod.rs b/crates/horizon-client/src/lan/mod.rs
+index fc17dd4..658e07f 100644
+--- a/crates/horizon-client/src/lan/mod.rs
++++ b/crates/horizon-client/src/lan/mod.rs
+@@ -68,6 +68,7 @@ pub mod scoreboard;
+ mod sound_order;
+ mod terrain_view;
+ pub mod tracking;
++pub mod trio_bots;
+ pub mod viewed_levels;
+ pub mod virtual_op;
+ pub mod waypoints;
+@@ -668,7 +669,10 @@ impl Shared {
+         {
+             return Some(translatable("multiplayer.disconnect.name_taken", &[]));
+         }
++        // PCL Trio: a bot (`trio_bots`) logs in from inside the process, by an operator's or a player's
++        // `/player`, and is on no whitelist. A socket's address never has port 0.
+         if let Some(gate) = &self.config.gate
++            && address != conn::MEMORY_ADDRESS
+             && let Some(reason) = gate(address, uuid, name)
+         {
+             return Some(reason);
+diff --git a/crates/horizon-client/src/lan/trio_bots.rs b/crates/horizon-client/src/lan/trio_bots.rs
+new file mode 100644
+index 0000000..283ac5c
+--- /dev/null
++++ b/crates/horizon-client/src/lan/trio_bots.rs
+@@ -0,0 +1,543 @@
++//! PCL Trio: players without a person behind them (`/player NAME spawn`, off unless
++//! `trio-bots` is set in server.properties; commands: game/administration/commands/trio_player.rs).
++//!
++//! A bot is a real client inside the server's process: it logs in over an in-memory connection
++//! ([`super::Lan::connect_local`]) and answers what a client has to answer. The server sees an ordinary
++//! network player, so its chunks load, mobs spawn around it, it is listed and its data is saved, all by
++//! the code real players use. What a client's own movement does (falling, being pushed, swimming) the server's
++//! thread works out once a tick with the engine's player movement and hands to [`Bot::tick`], which sends it as
++//! the client's move: the server checks it as anyone's.
++use horizon_protocol::{
++    PROTOCOL_VERSION,
++    buf::{Reader, Writer},
++    connection::{ConnReader, ConnWriter, Connection, Pipe},
++    crypto::offline_uuid,
++    ids,
++    packets::{
++        Empty, configuration,
++        handshake::{self, Intention},
++        login::{self, ServerHello},
++        play,
++    },
++};
++use std::{
++    io,
++    sync::{
++        Arc, Mutex, PoisonError,
++        atomic::{AtomicBool, Ordering},
++    },
++};
++
++/// What bots do unasked (`trio-bot-habits`, a list of these words; game/administration/commands/trio_habits.rs).
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct Habits {
++    pub refill: bool,
++    pub shulkers: bool,
++    pub tools: bool,
++    pub fish: bool,
++    pub sleep: bool,
++}
++impl Habits {
++    /// The server.properties key.
++    pub const PROPERTY: &'static str = "trio-bot-habits";
++    /// The habits a list names, and the words it does not know.
++    pub fn parse(list: &str) -> (Self, Vec<String>) {
++        let (mut habits, mut unknown) = (Self::default(), Vec::new());
++        for word in list.split(',').map(str::trim).filter(|w| !w.is_empty()) {
++            match word {
++                "refill" => habits.refill = true,
++                "shulkers" => (habits.refill, habits.shulkers) = (true, true),
++                "tools" => habits.tools = true,
++                "fish" => habits.fish = true,
++                "sleep" => habits.sleep = true,
++                _ => unknown.push(word.to_owned()),
++            }
++        }
++        (habits, unknown)
++    }
++}
++static HABITS: std::sync::OnceLock<Habits> = std::sync::OnceLock::new();
++/// Set once, as the server reads its properties.
++pub fn set_habits(habits: Habits) {
++    let _ = HABITS.set(habits);
++}
++pub fn habits() -> Habits {
++    HABITS.get().copied().unwrap_or_default()
++}
++
++#[derive(Default)]
++struct State {
++    /// The connection is over, whoever ended it.
++    ended: AtomicBool,
++    /// Why, when the bot did not simply die or get removed.
++    error: Mutex<Option<String>>,
++    /// The writing half while the bot is in the play state and says it has loaded its level.
++    writer: Mutex<Option<ConnWriter>>,
++    /// What pushed the bot since the last tick, in order.
++    pushes: Mutex<Vec<Push>>,
++}
++
++/// A change of velocity the server told the bot's client.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub enum Push {
++    /// A hit's knockback, a riptide, a piston: the new velocity.
++    Set([f64; 3]),
++    /// An explosion's: added to it.
++    Add([f64; 3]),
++}
++
++/// Where a tick's movement took the bot.
++#[derive(Clone, Copy, Debug)]
++pub struct Step {
++    pub position: [f64; 3],
++    pub yaw: f32,
++    pub pitch: f32,
++    pub on_ground: bool,
++    pub horizontal_collision: bool,
++    pub sprinting: bool,
++}
++
++fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
++    m.lock().unwrap_or_else(PoisonError::into_inner)
++}
++
++/// A bot's handle for the server thread. Its connection ends with a kick, as any player's.
++pub struct Bot {
++    pub name: String,
++    pub uuid: u128,
++    state: Arc<State>,
++    /// The last move sent, and the ticks since.
++    sent: Option<([f64; 3], [f32; 2], bool)>,
++    quiet: u32,
++    /// The keys and the sprint the server was last told of.
++    keys: u8,
++    sprinting: bool,
++}
++
++impl Bot {
++    /// Logs `name` in over `pipe` on a thread of its own.
++    pub fn start(pipe: Pipe, name: &str, view_distance: i32) -> io::Result<Self> {
++        let state = Arc::new(State::default());
++        let bot = Self {
++            name: name.to_owned(),
++            uuid: offline_uuid(name),
++            state: state.clone(),
++            sent: None,
++            quiet: 0,
++            keys: 0,
++            sprinting: false,
++        };
++        let name = name.to_owned();
++        std::thread::Builder::new()
++            .name("trio-bot".into())
++            .spawn(move || {
++                let view = i8::try_from(view_distance.clamp(2, 32)).unwrap_or(10);
++                if let Err(e) = run(Connection::local(pipe), &name, view, &state) {
++                    *lock(&state.error) = Some(e);
++                }
++                // Both halves gone: the server sees the connection close.
++                *lock(&state.writer) = None;
++                state.ended.store(true, Ordering::Release);
++            })?;
++        Ok(bot)
++    }
++    pub fn ended(&self) -> bool {
++        self.state.ended.load(Ordering::Acquire)
++    }
++    /// What went wrong, once: a refused login, a broken connection, the reason of a kick.
++    pub fn take_error(&self) -> Option<String> {
++        lock(&self.state.error).take()
++    }
++    /// The pushes since the last call.
++    pub fn take_pushes(&self) -> Vec<Push> {
++        std::mem::take(&mut *lock(&self.state.pushes))
++    }
++    /// Whether the bot is in the play state, its level loaded.
++    pub fn playing(&self) -> bool {
++        lock(&self.state.writer).is_some()
++    }
++    /// The arm's swing after an attack (`Minecraft.startAttack`).
++    pub fn swing(&self) {
++        if let Some(writer) = lock(&self.state.writer).as_mut() {
++            let _ = writer.send(&play::Serverbound::Punch(Empty).encode());
++        }
++    }
++    /// One client tick (`LocalPlayer.tick`): the keys (forward 1, backward 2, left 4, right 8, jump 16,
++    /// sneak 32, sprint 64) and the sprint when they changed, the move when it changed or every 20 ticks,
++    /// then the tick's end. `step` is none while the bot does not move by itself (dead, riding, its chunk
++    /// not loaded).
++    pub fn tick(&mut self, step: Option<Step>, keys: u8) {
++        let mut writer = lock(&self.state.writer);
++        let Some(writer) = writer.as_mut() else {
++            return;
++        };
++        let mut packets = Vec::new();
++        if keys != self.keys {
++            self.keys = keys;
++            packets.push(play::Serverbound::PlayerInput(play::PlayerInput {
++                flags: keys,
++            }));
++        }
++        if let Some(step) = step {
++            if step.sprinting != self.sprinting {
++                self.sprinting = step.sprinting;
++                packets.push(play::Serverbound::PlayerCommand(play::PlayerCommand {
++                    id: 0,
++                    action: if step.sprinting { 1 } else { 2 },
++                    data: 0,
++                }));
++            }
++            self.quiet += 1;
++            let look = [step.yaw, step.pitch];
++            let moved = self.sent.is_none_or(|(at, looked, ground)| {
++                ground != step.on_ground
++                    || looked != look
++                    || at
++                        .iter()
++                        .zip(&step.position)
++                        .any(|(a, b)| (a - b).abs() > 2.0e-4)
++            });
++            if moved || self.quiet >= 20 {
++                self.quiet = 0;
++                self.sent = Some((step.position, look, step.on_ground));
++                let [x, y, z] = step.position;
++                packets.push(play::Serverbound::MovePlayerPosRot(
++                    play::MovePlayerPosRot {
++                        x,
++                        y,
++                        z,
++                        yaw: step.yaw,
++                        pitch: step.pitch,
++                        flags: u8::from(step.on_ground)
++                            | u8::from(step.horizontal_collision) << 1,
++                    },
++                ));
++            }
++        }
++        packets.push(play::Serverbound::ClientTickEnd(Empty));
++        for packet in packets {
++            // A failed write is a closed connection, which the reading thread reports.
++            let _ = writer.send(&packet.encode());
++        }
++    }
++}
++/// A bot's name: what a command word can hold and a profile may be called.
++pub fn valid_name(name: &str) -> bool {
++    (3..=16).contains(&name.len())
++        && name
++            .bytes()
++            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
++}
++
++fn err(e: impl std::fmt::Display) -> String {
++    e.to_string()
++}
++fn raw(id: i32, write: impl FnOnce(&mut Writer)) -> Vec<u8> {
++    let mut w = Writer::new();
++    w.varint(id);
++    write(&mut w);
++    w.data
++}
++
++/// The connection as configuration reads and answers it: whole after the login, in halves during play.
++trait Phase {
++    fn recv(&mut self) -> Result<(i32, Vec<u8>), String>;
++    fn send(&mut self, body: &[u8]) -> Result<(), String>;
++}
++impl Phase for Connection {
++    fn recv(&mut self) -> Result<(i32, Vec<u8>), String> {
++        Connection::recv(self).map_err(err)
++    }
++    fn send(&mut self, body: &[u8]) -> Result<(), String> {
++        Connection::send(self, body).map_err(err)
++    }
++}
++struct Halves<'a>(&'a mut ConnReader, &'a mut ConnWriter);
++impl Phase for Halves<'_> {
++    fn recv(&mut self) -> Result<(i32, Vec<u8>), String> {
++        self.0.recv().map_err(err)
++    }
++    fn send(&mut self, body: &[u8]) -> Result<(), String> {
++        self.1.send(body).map_err(err)
++    }
++}
++
++fn run(mut c: Connection, name: &str, view: i8, state: &State) -> Result<(), String> {
++    log_in(&mut c, name)?;
++    c.send(
++        &configuration::Serverbound::ClientInformation(configuration::ClientInformation::new(view))
++            .encode(),
++    )
++    .map_err(err)?;
++    let mut brand = Writer::new();
++    brand.string("vanilla");
++    c.send(
++        &configuration::Serverbound::CustomPayload(configuration::CustomPayload {
++            channel: "minecraft:brand".into(),
++            data: brand.data,
++        })
++        .encode(),
++    )
++    .map_err(err)?;
++    configure(&mut c)?;
++    let (reader, writer) = c.split();
++    play(reader, writer, state)
++}
++
++fn log_in(c: &mut Connection, name: &str) -> Result<(), String> {
++    c.send(
++        &handshake::Serverbound::Intention(Intention {
++            protocol: PROTOCOL_VERSION,
++            host: "localhost".into(),
++            port: 0,
++            intent: handshake::LOGIN,
++        })
++        .encode(),
++    )
++    .map_err(err)?;
++    c.send(
++        &login::Serverbound::Hello(ServerHello {
++            name: name.into(),
++            uuid: offline_uuid(name),
++        })
++        .encode(),
++    )
++    .map_err(err)?;
++    loop {
++        let (id, body) = c.recv().map_err(err)?;
++        let reply = match login::Clientbound::decode(id, &body).map_err(err)? {
++            login::Clientbound::Compression(p) => {
++                c.set_compression(p.threshold);
++                continue;
++            }
++            login::Clientbound::LoginFinished(_) => {
++                return c
++                    .send(&login::Serverbound::LoginAcknowledged(Empty).encode())
++                    .map_err(err);
++            }
++            login::Clientbound::Disconnect(p) => return Err(p.reason_json),
++            login::Clientbound::Hello(_) => {
++                return Err("the server asked a bot for a Minecraft account".into());
++            }
++            login::Clientbound::CustomQuery(p) => {
++                login::Serverbound::CustomQueryAnswer(login::CustomQueryAnswer {
++                    transaction: p.transaction,
++                    payload: None,
++                })
++            }
++            login::Clientbound::CookieRequest(p) => {
++                login::Serverbound::CookieResponse(login::CookieResponse {
++                    key: p.key,
++                    payload: None,
++                })
++            }
++            login::Clientbound::Unknown(..) => continue,
++        };
++        c.send(&reply.encode()).map_err(err)?;
++    }
++}
++
++/// Answers the server's configuration, up to its FinishConfiguration.
++fn configure(c: &mut impl Phase) -> Result<(), String> {
++    use ids::configuration::clientbound as cb;
++    loop {
++        let (id, body) = c.recv().map_err(err)?;
++        // The registries and tags are not read: a bot has no use for them.
++        if !matches!(
++            id,
++            cb::SELECT_KNOWN_PACKS
++                | cb::KEEP_ALIVE
++                | cb::PING
++                | cb::CODE_OF_CONDUCT
++                | cb::COOKIE_REQUEST
++                | cb::DISCONNECT
++                | cb::FINISH_CONFIGURATION
++        ) {
++            continue;
++        }
++        let reply = match configuration::Clientbound::decode(id, &body).map_err(err)? {
++            configuration::Clientbound::SelectKnownPacks(p) => {
++                configuration::Serverbound::SelectKnownPacks(p)
++            }
++            configuration::Clientbound::KeepAlive(p) => configuration::Serverbound::KeepAlive(p),
++            configuration::Clientbound::Ping(p) => configuration::Serverbound::Pong(p),
++            configuration::Clientbound::CodeOfConduct(_) => {
++                configuration::Serverbound::AcceptCodeOfConduct(Empty)
++            }
++            configuration::Clientbound::CookieRequest(p) => {
++                configuration::Serverbound::CookieResponse(configuration::CookieResponse {
++                    key: p.key,
++                    payload: None,
++                })
++            }
++            configuration::Clientbound::Disconnect(p) => {
++                return Err(horizon_protocol::text::plain(
++                    &p.reason,
++                    &Default::default(),
++                ));
++            }
++            configuration::Clientbound::FinishConfiguration(_) => {
++                return c
++                    .send(&configuration::Serverbound::FinishConfiguration(Empty).encode())
++                    .map_err(err);
++            }
++            _ => continue,
++        };
++        c.send(&reply.encode()).map_err(err)?;
++    }
++}
++
++/// The play state: what a client has to answer besides its moves. Ends with `Ok` when the bot died or the
++/// server closed the connection after a kick. `writer` is lent to the server's thread ([`Bot::tick`]) from
++/// the moment the bot's level is loaded, and taken back while the server configures the client again.
++fn play(mut reader: ConnReader, writer: ConnWriter, state: &State) -> Result<(), String> {
++    use ids::play::{clientbound as cb, serverbound as sb};
++    let mut own: Option<ConnWriter> = Some(writer);
++    let mut at = [0.0f64; 3];
++    let mut me = 0;
++    // PlayerLoaded is due after the login, a respawn and a change of level.
++    let mut say_loaded = true;
++    // Dead: the respawn is asked for, so that its saved data is of a living player, and then it leaves.
++    let mut died = false;
++    loop {
++        let (id, body) = match reader.recv() {
++            Ok(packet) => packet,
++            Err(e) if e.is_end_of_stream() => return Ok(()),
++            Err(e) => return Err(e.to_string()),
++        };
++        let mut r = Reader::new(&body);
++        let mut replies: Vec<Vec<u8>> = Vec::new();
++        match id {
++            cb::LOGIN => me = r.i32().map_err(err)?,
++            cb::KEEP_ALIVE => {
++                let v = r.i64().map_err(err)?;
++                replies.push(raw(sb::KEEP_ALIVE, |w| w.i64(v)));
++            }
++            cb::PING => {
++                let v = r.i32().map_err(err)?;
++                replies.push(raw(sb::PONG, |w| w.i32(v)));
++            }
++            // The chunks themselves are dropped unread: ask for them as fast as a quick client does.
++            cb::CHUNK_BATCH_FINISHED => replies.push(
++                play::Serverbound::ChunkBatchReceived(play::ChunkBatchReceived {
++                    chunks_per_tick: 25.0,
++                })
++                .encode(),
++            ),
++            cb::RESPAWN => {
++                if died {
++                    return Ok(());
++                }
++                say_loaded = true;
++                lock(&state.pushes).push(Push::Set([0.0; 3]));
++            }
++            cb::SET_ENTITY_MOTION => {
++                if let Ok(play::Clientbound::SetEntityMotion(p)) =
++                    play::Clientbound::decode(id, &body)
++                    && p.id == me
++                {
++                    lock(&state.pushes).push(Push::Set(p.velocity));
++                }
++            }
++            cb::EXPLODE => {
++                if let Ok(play::Clientbound::Explode(p)) = play::Clientbound::decode(id, &body)
++                    && let Some(knockback) = p.knockback
++                {
++                    lock(&state.pushes).push(Push::Add(knockback));
++                }
++            }
++            cb::SET_HEALTH => {
++                if let Ok(play::Clientbound::SetHealth(p)) = play::Clientbound::decode(id, &body)
++                    && p.health <= 0.0
++                    && !died
++                {
++                    died = true;
++                    replies.push(
++                        play::Serverbound::ClientCommand(play::ClientCommand { action: 0 })
++                            .encode(),
++                    );
++                }
++            }
++            cb::PLAYER_POSITION => {
++                let Ok(play::Clientbound::PlayerPosition(p)) = play::Clientbound::decode(id, &body)
++                else {
++                    continue;
++                };
++                // Relative flags: X 1, Y 2, Z 4.
++                at = std::array::from_fn(|i| {
++                    if p.relatives & (1 << i) != 0 {
++                        at[i] + p.position[i]
++                    } else {
++                        p.position[i]
++                    }
++                });
++                lock(&state.pushes).push(Push::Set([0.0; 3]));
++                replies.push(
++                    play::Serverbound::AcceptTeleportation(play::AcceptTeleportation {
++                        id: p.teleport,
++                        x: at[0],
++                        y: at[1],
++                        z: at[2],
++                        yaw: p.yaw,
++                        pitch: p.pitch,
++                    })
++                    .encode(),
++                );
++                if std::mem::take(&mut say_loaded) {
++                    replies.push(raw(sb::PLAYER_LOADED, |_| {}));
++                }
++            }
++            cb::START_CONFIGURATION => {
++                let mut writer = own
++                    .take()
++                    .or_else(|| lock(&state.writer).take())
++                    .ok_or("the bot lost its connection")?;
++                writer
++                    .send(&play::Serverbound::ConfigurationAcknowledged(Empty).encode())
++                    .map_err(err)?;
++                configure(&mut Halves(&mut reader, &mut writer))?;
++                own = Some(writer);
++                say_loaded = true;
++            }
++            cb::DISCONNECT => return Ok(()),
++            _ => {}
++        }
++        if replies.is_empty() {
++            continue;
++        }
++        let mut shared = lock(&state.writer);
++        for reply in &replies {
++            own.as_mut()
++                .or(shared.as_mut())
++                .ok_or("the bot lost its connection")?
++                .send(reply)
++                .map_err(err)?;
++        }
++        if !say_loaded && let Some(writer) = own.take() {
++            *shared = Some(writer);
++        }
++    }
++}
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn habits_are_named_in_a_list() {
++        let (habits, unknown) = Habits::parse(" tools, shulkers ,dance");
++        assert!(habits.tools && habits.refill && habits.shulkers);
++        assert!(!habits.fish && !habits.sleep);
++        assert_eq!(unknown, ["dance"]);
++        assert_eq!(Habits::parse(""), (Habits::default(), Vec::new()));
++    }
++
++    #[test]
++    fn names_are_plain_profile_names() {
++        for good in ["Bot", "farm_1", "ABCDEFGHIJKLMNOP"] {
++            assert!(valid_name(good), "{good}");
++        }
++        for bad in ["", "ab", "ABCDEFGHIJKLMNOPQ", "a b c", "bot-1", "假人假人"] {
++            assert!(!valid_name(bad), "{bad}");
++        }
++    }
++}
+diff --git a/crates/horizon-command/src/vanilla.rs b/crates/horizon-command/src/vanilla.rs
+index 380ab18..e843c64 100644
+--- a/crates/horizon-command/src/vanilla.rs
++++ b/crates/horizon-command/src/vanilla.rs
+@@ -656,6 +656,9 @@ pub(crate) fn session_tree(
+     if dedicated && supervised {
+         supervised_commands(&mut tree, 0);
+     }
++    if dedicated {
++        trio_commands(&mut tree, 0);
++    }
+     // Game-session tooling, not part of vanilla's reference/parity dispatcher.
+     let profile = tree.literal(0, "modprofile");
+     tree.requires(profile, MODPROFILE_PERMISSION.0);
+@@ -668,7 +671,7 @@ pub(crate) fn session_tree(
+ /// Whether `name` is one of Horizon's own session tool commands (`/modprofile`, `/pregen`),
+ /// which mod usages never merge into.
+ pub fn is_session_tool(name: &str) -> bool {
+-    matches!(name, "modprofile" | "pregen")
++    matches!(name, "modprofile" | "pregen") || (name == "player" && TRIO_BOTS.load(std::sync::atomic::Ordering::Relaxed) > 0)
+ }
+ 
+ /// Whether this process is a dedicated server, whose tree has the dedicated
+@@ -737,6 +740,9 @@ pub(crate) fn game_tree_with(
+             if supervised {
+                 supervised_commands(&mut d, 0);
+             }
++            if dedicated {
++                trio_commands(&mut d, 0);
++            }
+             d
+         }),
+     }
+@@ -751,7 +757,120 @@ fn supervised_commands(d: &mut Dispatcher, root: usize) {
+     let reason = d.argument(restart, "reason", ArgType::Greedy);
+     d.executes(reason, "restart");
+ }
+-/// Commands vanilla doesn't have, after its own: `/pregen`
++/// PCL Trio: the server.properties key that turns `/player` on (`true` for everyone, `ops`).
++pub const TRIO_BOTS_PROPERTY: &str = "trio-bots";
++/// The permission level `/player` needs, plus one; 0 while it is off.
++static TRIO_BOTS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
++/// Sets who may use `/player`, before the first tree is built: `None` leaves it out.
++pub fn set_trio_bots(level: Option<u8>) {
++    TRIO_BOTS.store(
++        level.map_or(0, |l| l + 1),
++        std::sync::atomic::Ordering::Relaxed,
++    );
++}
++/// Whether `/player` is on.
++pub fn trio_bots_on() -> bool {
++    TRIO_BOTS.load(std::sync::atomic::Ordering::Relaxed) > 0
++}
++/// `/player NAME ...`: bots, as Carpet's command is documented (game/administration/commands/trio_player.rs).
++fn trio_commands(d: &mut Dispatcher, root: usize) {
++    let Some(level) = TRIO_BOTS
++        .load(std::sync::atomic::Ordering::Relaxed)
++        .checked_sub(1)
++    else {
++        return;
++    };
++    let player = d.literal(root, "player");
++    d.requires(player, level);
++    let name = d.argument(player, "name", ArgType::Word);
++    let position = ArgType::Vec3 { center: true };
++    let angle = |limit: f32| ArgType::Float {
++        min: -limit,
++        max: limit,
++    };
++    let spawn = d.literal(name, "spawn");
++    d.executes(spawn, "trio.player.spawn");
++    let at = d.literal(spawn, "at");
++    let at = d.argument(at, "position", position.clone());
++    d.executes(at, "trio.player.spawn");
++    for (word, id) in [
++        ("kill", "trio.player.kill"),
++        ("stop", "trio.player.stop"),
++        ("sneak", "trio.player.sneak"),
++        ("unsneak", "trio.player.unsneak"),
++        ("sprint", "trio.player.sprint"),
++        ("unsprint", "trio.player.unsprint"),
++        ("dismount", "trio.player.dismount"),
++    ] {
++        let node = d.literal(name, word);
++        d.executes(node, id);
++    }
++    // Once, held, or every so many ticks.
++    for (word, id) in [
++        ("use", "trio.player.use"),
++        ("attack", "trio.player.attack"),
++        ("jump", "trio.player.jump"),
++        ("drop", "trio.player.drop"),
++        ("dropStack", "trio.player.dropStack"),
++        ("swapHands", "trio.player.swapHands"),
++    ] {
++        let node = d.literal(name, word);
++        d.executes(node, id);
++        for how in ["once", "continuous"] {
++            let how = d.literal(node, how);
++            d.executes(how, id);
++        }
++        let interval = d.literal(node, "interval");
++        let ticks = d.argument(
++            interval,
++            "ticks",
++            ArgType::Integer {
++                min: 1,
++                max: 1_000_000,
++            },
++        );
++        d.executes(ticks, id);
++        if word == "dropStack" {
++            let all = d.literal(node, "all");
++            d.executes(all, id);
++        }
++    }
++    let hotbar = d.literal(name, "hotbar");
++    let slot = d.argument(hotbar, "slot", ArgType::Integer { min: 1, max: 9 });
++    d.executes(slot, "trio.player.hotbar");
++    let mount = d.literal(name, "mount");
++    d.executes(mount, "trio.player.mount");
++    let anything = d.literal(mount, "anything");
++    d.executes(anything, "trio.player.mount");
++    let go = d.literal(name, "move");
++    d.executes(go, "trio.player.move");
++    for way in ["forward", "backward", "left", "right"] {
++        let way = d.literal(go, way);
++        d.executes(way, "trio.player.move");
++    }
++    for (word, id, ways) in [
++        (
++            "look",
++            "trio.player.look",
++            &["north", "south", "east", "west", "up", "down"][..],
++        ),
++        ("turn", "trio.player.turn", &["left", "right", "back"][..]),
++    ] {
++        let node = d.literal(name, word);
++        for way in ways {
++            let way = d.literal(node, *way);
++            d.executes(way, id);
++        }
++        if word == "look" {
++            let at = d.literal(node, "at");
++            let at = d.argument(at, "position", position.clone());
++            d.executes(at, id);
++        }
++        let yaw = d.argument(node, "yaw", angle(360.0));
++        let pitch = d.argument(yaw, "pitch", angle(180.0));
++        d.executes(pitch, id);
++    }
++}/// Commands vanilla doesn't have, after its own: `/pregen`
+ /// (docs/pregeneration.md).
+ fn horizon_commands(d: &mut Dispatcher, root: usize) {
+     let pregen = d.literal(root, "pregen");

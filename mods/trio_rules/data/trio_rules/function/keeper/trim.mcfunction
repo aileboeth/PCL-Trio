@@ -1,0 +1,1 @@
+$execute as @e[type=#trio_rules:hostile,tag=!trio_keep,x=$(x),y=-2048,z=$(z),dx=15,dy=4095,dz=15,limit=$(over)] run function trio_rules:keeper/remove

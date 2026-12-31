@@ -164,7 +164,7 @@ public partial class SettingsNavigation
                 }
                 case 2:
                 {
-                    ModBase.OpenWebsite("https://github.com/Hydrogen-Peroxide/PCL-Symbio-Edition");
+                    ModBase.OpenWebsite("https://github.com/aileboeth/PCL-Trio");
                     break;
                 }
             }

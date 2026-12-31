@@ -1,0 +1,13 @@
+# Horizon is a separate checkout (patches\ holds our changes); the rest is built, downloaded or local data.
+/horizon/
+/launcher-upstream.git/
+/bin/
+/app/
+/run/
+/deploy/
+/mc-input/
+/tools/cargo-zigbuild/
+/mods/*/.horizon/
+/mods/*/target/
+/mods/*/mod.wasm
+/patches/launcher-*.patch

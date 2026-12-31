@@ -686,7 +686,7 @@ public static class ModWatcher
                             [
                                 version.PathInstance + version.Name + ".json",
                                 LogWrapper.CurrentLogger.CurrentLogFiles.Last(),
-                                ModBase.exePath + @"PCL\LatestLaunch.bat"
+                                ModBase.exePath + @"PCLTrio\LatestLaunch.bat"
                             ]);
                     }
                     catch (Exception ex)

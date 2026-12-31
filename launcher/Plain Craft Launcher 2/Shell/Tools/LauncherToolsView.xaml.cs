@@ -61,7 +61,7 @@ public partial class LauncherToolsView
         TextDownloadFolder.Validate();
 
         if (!string.IsNullOrEmpty(TextDownloadFolder.ValidateResult) || string.IsNullOrEmpty(TextDownloadFolder.Text))
-            TextDownloadFolder.Text = ModBase.exePath + @"PCL\MyDownload\";
+            TextDownloadFolder.Text = ModBase.exePath + @"PCLTrio\MyDownload\";
 
         TextDownloadFolder.Validate();
         TextDownloadName.Validate();

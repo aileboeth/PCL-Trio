@@ -1,0 +1,1 @@
+{"criteria":{"has_gold":{"trigger":"minecraft:inventory_changed","conditions":{"items":[{"items":"minecraft:gold_block"}]}}},"rewards":{"recipes":["trio_rules:enchanted_golden_apple"]}}

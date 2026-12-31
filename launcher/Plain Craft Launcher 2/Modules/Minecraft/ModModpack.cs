@@ -590,8 +590,8 @@ public static class ModModpack
             var versionFolder = $@"{ModFolder.mcFolderSelected}versions\{instanceName}\";
             if (logo is not null && File.Exists(logo))
             {
-                File.Copy(logo, Path.Combine(versionFolder, "PCL", "Logo.png"), true);
-                States.Instance.LogoPath[versionFolder] = @"PCL\Logo.png";
+                File.Copy(logo, Path.Combine(versionFolder, "PCLTrio", "Logo.png"), true);
+                States.Instance.LogoPath[versionFolder] = @"PCLTrio\Logo.png";
                 States.Instance.IsLogoCustom[versionFolder] = true;
                 ModBase.Log("[ModPack] 已设置整合包 Logo：" + logo);
             }
@@ -824,8 +824,8 @@ public static class ModModpack
             var versionFolder = $@"{ModFolder.mcFolderSelected}versions\{instanceName}\";
             if (logo is not null && File.Exists(logo))
             {
-                File.Copy(logo, Path.Combine(versionFolder, "PCL", "Logo.png"), true);
-                States.Instance.LogoPath[versionFolder] = @"PCL\Logo.png";
+                File.Copy(logo, Path.Combine(versionFolder, "PCLTrio", "Logo.png"), true);
+                States.Instance.LogoPath[versionFolder] = @"PCLTrio\Logo.png";
                 States.Instance.IsLogoCustom[versionFolder] = true;
                 ModBase.Log("[ModPack] 已设置整合包 Logo：" + logo);
             }
@@ -1641,9 +1641,9 @@ public static class ModModpack
                     if (!string.IsNullOrEmpty(logo) && File.Exists($"{installTemp}{archiveBaseFolder}{logo}.png"))
                     {
                         States.Instance.IsLogoCustom[versionFolder] = true;
-                        States.Instance.LogoPath[versionFolder] = @"PCL\Logo.png";
+                        States.Instance.LogoPath[versionFolder] = @"PCLTrio\Logo.png";
                         ModBase.CopyFile($"{installTemp}{archiveBaseFolder}{logo}.png",
-                            $@"{ModFolder.mcFolderSelected}versions\{instanceName}\PCL\Logo.png");
+                            $@"{ModFolder.mcFolderSelected}versions\{instanceName}\PCLTrio\Logo.png");
                         ModBase.Log($"[ModPack] 迁移 MultiMC 实例独立设置：实例图标（{logo}.png）");
                     }
 

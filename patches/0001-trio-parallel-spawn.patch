@@ -1,0 +1,141 @@
+diff --git a/crates/horizon-client/Cargo.toml b/crates/horizon-client/Cargo.toml
+index 9297c66..b1a6ff5 100644
+--- a/crates/horizon-client/Cargo.toml
++++ b/crates/horizon-client/Cargo.toml
+@@ -130,6 +130,9 @@ wgpu = { version = "31.0.1", default-features = false, features = ["gles"] }
+ # Source retention only: not compiled/tested on the fork; incompatible with typed residency.
+ # Do not enable (including via --all-features); integration is tracked in arismoko/horizon#3491.
+ upstream-parallel-mobs = ["horizon-gameplay/upstream-parallel-mobs"]
++# PCL Trio: only the natural spawning pass on the parallel tick's threads (game/mobs/natural_spawning/parallel.rs),
++# without the mob islands above. For the ARM server; works with parallel_tick on.
++trio-parallel-spawn = []
+ default = ["audio", "controllers", "horizon-extras"]
+ # Scoped trait-mod installation for a mod's own tests.
+ testing = []
+diff --git a/crates/horizon-client/src/game/mobs/creatures/mod.rs b/crates/horizon-client/src/game/mobs/creatures/mod.rs
+index 53f8088..ee29abd 100644
+--- a/crates/horizon-client/src/game/mobs/creatures/mod.rs
++++ b/crates/horizon-client/src/game/mobs/creatures/mod.rs
+@@ -13179,7 +13179,9 @@ mod mob_group;
+ #[path = "../../creatures/mob_islands.rs"]
+ mod mob_islands;
+ 
+-#[cfg(feature = "upstream-parallel-mobs")]
++#[cfg(any(feature = "upstream-parallel-mobs", feature = "trio-parallel-spawn"))]
++// The natural spawning pass uses only `prep::hookless`; the rest serves the mob islands.
++#[cfg_attr(not(feature = "upstream-parallel-mobs"), allow(dead_code))]
+ #[path = "../../creatures/prep.rs"]
+ pub(in crate::game) mod prep;
+ 
+diff --git a/crates/horizon-client/src/game/mobs/natural_spawning.rs b/crates/horizon-client/src/game/mobs/natural_spawning.rs
+index b283b26..62c9b76 100644
+--- a/crates/horizon-client/src/game/mobs/natural_spawning.rs
++++ b/crates/horizon-client/src/game/mobs/natural_spawning.rs
+@@ -36,7 +36,7 @@ use {
+ };
+ 
+ /// The natural spawning pass on the parallel tick's helper threads (docs/parallel-natural-spawning.md).
+-#[cfg(feature = "upstream-parallel-mobs")]
++#[cfg(any(feature = "upstream-parallel-mobs", feature = "trio-parallel-spawn"))]
+ #[path = "natural_spawning/parallel.rs"]
+ mod parallel;
+ 
+@@ -792,7 +792,7 @@ impl LevelHost for &Game<'_> {
+     }
+ }
+ /// A lane has no `Game`: it asks no mod and finds the mobs in the shared grid.
+-#[cfg_attr(not(feature = "upstream-parallel-mobs"), allow(dead_code))]
++#[cfg_attr(not(any(feature = "upstream-parallel-mobs", feature = "trio-parallel-spawn")), allow(dead_code))]
+ pub(super) struct NoGame;
+ impl LevelHost for NoGame {
+     fn mobs(&self) -> &[Mob] {
+@@ -802,7 +802,7 @@ impl LevelHost for NoGame {
+ }
+ /// Shared borrows of the game (`Sync`) so a lane's level can read them without `Game`.
+ #[derive(Clone)]
+-#[cfg_attr(not(feature = "upstream-parallel-mobs"), allow(dead_code))]
++#[cfg_attr(not(any(feature = "upstream-parallel-mobs", feature = "trio-parallel-spawn")), allow(dead_code))]
+ pub(super) struct SpawnHost<'g> {
+     pub(super) biome_zoom: BiomeZoom,
+     /// The overworld clock's total (`Level.getOverworldClockTime`), which every
+@@ -828,7 +828,7 @@ pub(super) type GameLevel<'g, 'a> = Level<'g, &'g Game<'a>>;
+ /// A list a level builds the first time it is read (and never if it is not).
+ pub(super) type LazyList<'g, T> = std::cell::LazyCell<Vec<T>, Box<dyn FnOnce() -> Vec<T> + 'g>>;
+ /// A [`LazyList`] that is already built. Only the parallel lanes (`upstream-parallel-mobs`) build one.
+-#[cfg(feature = "upstream-parallel-mobs")]
++#[cfg(any(feature = "upstream-parallel-mobs", feature = "trio-parallel-spawn"))]
+ pub(super) fn ready_list<'g, T: 'g>(list: Vec<T>) -> LazyList<'g, T> {
+     std::cell::LazyCell::new(Box::new(move || list))
+ }
+@@ -840,7 +840,7 @@ pub(super) struct Level<'g, H> {
+     pub(super) shared_squares: Option<&'g PlayerSquares>,
+     /// The chickens a jockey can take (alive, not ridden, not riding) with their boxes, in the
+     /// game's order, which a lane's level has in place of the game's mobs.
+-    #[cfg_attr(not(feature = "upstream-parallel-mobs"), allow(dead_code))]
++    #[cfg_attr(not(any(feature = "upstream-parallel-mobs", feature = "trio-parallel-spawn")), allow(dead_code))]
+     pub(super) shared_chickens: Option<&'g [(u32, Aabb)]>,
+     pub(super) w: MobWorld<'g>,
+     /// Every player in the level ([`Game::level_players`]), listed when first read: a trial spawner
+@@ -2014,11 +2014,11 @@ impl<'a> Game<'a> {
+             spawn_selection::attempt_counters(false);
+             // The chunks' attempts in lanes, committed in the pass's order, where the parallel tick
+             // is on and nothing keeps the draws on this thread (`parallel::lanes_for`).
+-            #[cfg(feature = "upstream-parallel-mobs")]
++            #[cfg(any(feature = "upstream-parallel-mobs", feature = "trio-parallel-spawn"))]
+             let lanes = parallel::lanes_for(scratch.candidates.len(), !categories.is_empty());
+-            #[cfg(not(feature = "upstream-parallel-mobs"))]
++            #[cfg(not(any(feature = "upstream-parallel-mobs", feature = "trio-parallel-spawn")))]
+             let lanes: Option<usize> = None;
+-            #[cfg(feature = "upstream-parallel-mobs")]
++            #[cfg(any(feature = "upstream-parallel-mobs", feature = "trio-parallel-spawn"))]
+             {
+                 if let Some(lanes) = lanes {
+                     let proposed =
+diff --git a/crates/horizon-client/src/game/mobs/natural_spawning/parallel.rs b/crates/horizon-client/src/game/mobs/natural_spawning/parallel.rs
+index 02f2c7c..98636d9 100644
+--- a/crates/horizon-client/src/game/mobs/natural_spawning/parallel.rs
++++ b/crates/horizon-client/src/game/mobs/natural_spawning/parallel.rs
+@@ -14,7 +14,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
+ /// an attempt (the official SMP's 14,000 attempts take 15 ms) and a player brings 289 chunks and
+ /// a few hundred attempts, so a pass over two players' worth of chunks is some half a
+ /// millisecond: about what handing out the work and building a level for every part costs.
+-const MIN_CHUNKS: usize = 512;
++///
++/// PCL Trio: on the CC9e an attempt costs 1.5 microseconds and five players near spawn bring about 7,200 a tick,
++/// 11 ms, so there one player's chunks (289) are worth sharing.
++const MIN_CHUNKS: usize = if cfg!(feature = "trio-parallel-spawn") {
++    128
++} else {
++    512
++};
+ 
+ #[cfg(test)]
+ thread_local! {
+@@ -300,6 +307,7 @@ pub(super) fn propose(
+             group: Default::default(),
+             costed: costed.clone(),
+             spawner: None,
++            spawner_active: None,
+             checked: Default::default(),
+         };
+         let mut lane = Lane::new(state);
+@@ -540,6 +548,7 @@ mod tests {
+                 group: Default::default(),
+                 costed: Vec::new(),
+                 spawner: None,
++                spawner_active: None,
+                 checked: Default::default(),
+             };
+             let lane = LaneFinalize {
+diff --git a/crates/horizon-game/Cargo.toml b/crates/horizon-game/Cargo.toml
+index e0af475..5c7e1a2 100644
+--- a/crates/horizon-game/Cargo.toml
++++ b/crates/horizon-game/Cargo.toml
+@@ -42,6 +42,7 @@ heap-owner = ["horizon-client/heap-owner"]
+ alloc-count = ["horizon-client/alloc-count"]
+ windows-mimalloc = ["horizon-client/windows-mimalloc"]
+ windows-segment-heap = ["horizon-client/windows-segment-heap"]
++trio-parallel-spawn = ["horizon-client/trio-parallel-spawn"]
+ 
+ [build-dependencies]
+ winresource = "0.1"
