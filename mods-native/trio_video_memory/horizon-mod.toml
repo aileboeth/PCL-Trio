@@ -5,7 +5,7 @@ authors = ["aileboeth"]
 license = "LGPL-3.0"
 api = "0.2"
 side = "client"
-capabilities = []
+capabilities = ["registries"]
 description = "Keeps the game running when the graphics card is out of memory: skips frames instead of crashing."
 homepage = "https://github.com/aileboeth/PCL-Trio"
 
