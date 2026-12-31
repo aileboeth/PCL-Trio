@@ -66,7 +66,7 @@ class Server:
         (folder / "server.properties").write_text("\n".join([
             f"server-port={self.port}", "server-ip=127.0.0.1", "online-mode=false", "enforce-secure-profile=false",
             "level-type=minecraft\\:flat", "gamemode=survival", "difficulty=easy", "spawn-protection=0", "view-distance=5",
-            "simulation-distance=5", "max-tick-time=-1", "spawn-monsters=false", "generate-structures=false", ""]))
+            "simulation-distance=5", "max-tick-time=-1", "white-list=false", "enforce-whitelist=false", "spawn-monsters=false", "generate-structures=false", ""]))
         java = details["javaVersion"]["majorVersion"]
         home = os.environ.get(f"JAVA_HOME_{java}_X64") or os.environ["JAVA_HOME_25_X64"]
         self.lines = []
