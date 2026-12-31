@@ -120,13 +120,19 @@ def main():
     if code or not built:
         raise SystemExit(f"编译失败（{code}）")
 
+    for folder in built:
+        left = json.loads((folder / "native-mods.json").read_text("utf-8"))["left_out"]
+        if left:
+            raise SystemExit("这些模组没有编进去: " + "; ".join(f"{mod['id']} ({mod['why']}: {mod['with'][:300]})" for mod in left))
+
     step("收集结果")
     for folder in built:
         for path in sorted(folder.rglob("*")):
             inside = path.relative_to(folder)
             # .local 是 Mojang 的资源，不能带走。
             if path.is_file() and inside.parts[0] != ".local":
-                print(f"   {inside} {path.stat().st_size / 1e6:.1f} MB")
+                if len(inside.parts) == 1:
+                    print(f"   {inside} {path.stat().st_size / 1e6:.1f} MB")
                 target = output / folder.name / inside
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(path, target)

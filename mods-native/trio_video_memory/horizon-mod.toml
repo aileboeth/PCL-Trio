@@ -16,7 +16,7 @@ mixins = "4b21053b491513f3991272cca1898e39889de06c"
 
 [[native.mixin]]
 id = "render"
-target = "horizon_client_render::gfx::Renderer::render"
+target = "horizon_client::game::Game<'_>::render"
 kind = "HEAD"
 helper = "src/mixin/render.rs"
-bindings = [{ name = "renderer", ty = "&mut Renderer", value = "&mut *self" }]
+bindings = [{ name = "game", ty = "&mut Game<'_>", value = "&mut *self" }]
