@@ -1,0 +1,2162 @@
+using System.ComponentModel;
+using System.IO;
+using System.Net;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Effects;
+using System.Windows.Shell;
+using System.Windows.Threading;
+using PCL.Core.App;
+using PCL.Core.App.Essentials;
+using PCL.Core.App.IoC;
+using PCL.Core.App.Localization;
+using PCL.Core.Logging;
+using PCL.Core.Minecraft;
+using PCL.Core.UI;
+using PCL.Core.UI.Theme;
+using PCL.Core.Utils;
+using PCL.Core.Utils.OS;
+using PCL.Core.Utils.Validate;
+using PCL.Network;
+using PCLLF.Wpf.Motion;
+
+namespace PCL;
+
+public partial class FormMain
+{
+    // 愚人节鼠标位置
+    public MouseEventArgs lastMouseArg;
+
+    private InstanceLibraryView? instanceLibrary;
+    private BedrockLibraryView? bedrockLibrary;
+    private BedrockManagementSidebar? bedrockManagementSidebar;
+    private BedrockManagementView? bedrockManagement;
+    private MultiplayerLobbyView? multiplayerLobby;
+    private HomeContentView? homeContent;
+    internal void RefreshInstanceLibraryVisibility() => instanceLibrary?.RefreshDownloadVisibility();
+
+    private void FormMain_MouseMove(object sender, MouseEventArgs e)
+    {
+        lastMouseArg = e;
+    }
+
+    #region 基础
+
+    // 更新日志
+    private void ShowUpdateLog()
+    {
+        ModBase.RunInNewThread(() =>
+        {
+            var changelogFile = $"{ModBase.pathTemp}SEUpdateLog.md";
+            string changelog;
+            if (File.Exists(changelogFile))
+                changelog = ModBase.ReadFile(changelogFile);
+            else
+                changelog = Lang.Text("Main.UpdateLog.Builtin");
+            if (ModMain.MyMsgBoxMarkdown(changelog,
+                    Lang.Text("Main.UpdateLog.Title", ModBase.versionBranchName, ModBase.versionBaseName), Lang.Text("Common.Action.Confirm"), Lang.Text("Main.UpdateLog.FullChangelog")) ==
+                2) ModBase.OpenWebsite("https://github.com/Hydrogen-Peroxide/PCL-Symbio-Edition");
+        }, "UpdateLog Output");
+    }
+
+    // 窗口加载
+    private bool isWindowLoadFinished;
+    private readonly DragHelper _helper = new();
+
+    internal bool IsShellWindowReady => isWindowLoadFinished;
+
+    internal void InitializeForShellSwitch()
+    {
+        FormMain_Loaded();
+    }
+
+    internal void CloseForShellSwitch()
+    {
+        windowCloseRequested = true;
+        Close();
+    }
+
+    internal LowUsageMemory LowUsage { get; }
+
+    public FormMain()
+    {
+        ModBase.applicationStartTick = TimeUtils.GetTimeTick();
+        // 刷新主题
+        // ThemeCheckAll(False)
+        // ThemeRefreshColor()
+        ThemeService.ColorModeChanged += (_, _) => ThemeManager.ThemeRefresh();
+        ThemeService.ColorThemeChanged += theme => ThemeManager.ThemeRefresh((int)theme);
+        // 窗体参数初始化
+        ModMain.frmMain = this;
+        // 版本号改变
+        var lastVersion = States.System.LastVersion;
+        if (lastVersion < ModBase.versionCode)
+        {
+            // 触发升级
+            UpgradeSub(lastVersion);
+        }
+        else if (lastVersion > ModBase.versionCode)
+            // 触发降级
+            DowngradeSub(lastVersion);
+
+        _ = Config.Preference.Theme.ThemeSelected;
+        // 注册拖拽事件（不能直接加 Handles，否则没用；#6340）
+        AddHandler(DragDrop.DragEnterEvent, new DragEventHandler(HandleDrag), true);
+        AddHandler(DragDrop.DragOverEvent, new DragEventHandler(HandleDrag), true);
+        // 切换界面后，提示与模态对话框应由当前可见窗口接收。
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible)
+            {
+                MsgBoxWrapper.OnShow += ModMain.MsgBoxWrapper_OnShow;
+                HintWrapper.OnShow += HintService.HintWrapper_OnShow;
+            }
+            else
+            {
+                MsgBoxWrapper.OnShow -= ModMain.MsgBoxWrapper_OnShow;
+                HintWrapper.OnShow -= HintService.HintWrapper_OnShow;
+            }
+        };
+        // 加载 UI
+        InitializeComponent();
+        if (Config.Preference.EnablePerfProbe) UiThreadProbe.Attach(this);
+        LowUsage = new LowUsageMemory(this);
+        ContentRendered += (_, _) => LowUsage.SetEnabled(Config.Preference.LowUsageMode);
+        InitializeWindowMotion();
+        try
+        {
+            Height = States.UI.WindowHeight;
+            Width = States.UI.WindowWidth;
+        }
+        catch (Exception ex) // 修复 #2019
+        {
+            ModBase.Log(
+                ex,
+                "读取窗口默认大小失败",
+                ModBase.LogLevel.Hint,
+                userSummary: Lang.Text("Main.Error.OperationFailed"));
+            Height = MinHeight + 100d;
+            Width = MinWidth + 100d;
+        }
+
+        // 管理员权限下文件拖拽
+        if (ProcessInterop.IsAdmin())
+        {
+            ModBase.Log("[Start] PCL 当前正以管理员权限运行");
+            SourceInitialized += (_, _) =>
+            {
+                var windowInterop = new WindowInteropHelper(this);
+                _helper.HwndSource = HwndSource.FromHwnd(windowInterop.Handle);
+                _helper.AddHook();
+            };
+            _helper.DragDrop += (_, _) => FileDrag(_helper.DropFilePaths);
+        }
+
+        AttachShell();
+        // 调试模式提醒
+        if (ModBase.modeDebug)
+            HintService.Hint(Lang.Text("Main.DebugMode.Hint"));
+        // 尽早执行的加载池
+        ModFolder.mcFolderListLoader
+            .Start(0); // 为了让下载已存在文件检测可以正常运行，必须跑一次；为了让启动按钮尽快可用，需要尽早执行
+
+        ModBase.Log("[Start] 第二阶段加载用时：" + (TimeUtils.GetTimeTick() - ModBase.applicationStartTick) + " ms");
+        // 注册生命周期状态事件
+        Lifecycle.When(LifecycleState.WindowCreated, FormMain_Loaded);
+    }
+
+    private void FormMain_Loaded() // (sender As Object, e As RoutedEventArgs) Handles Me.Loaded
+    {
+        FormMain_SizeChanged();
+        TelemetryService.RecordSessionStarted(Config.Preference.UseLegacyShell ? "legacy" : "modern");
+        ModBase.applicationStartTick = TimeUtils.GetTimeTick();
+        ModBase.frmHandle = new WindowInteropHelper(this).Handle;
+        // 读取设置
+        LauncherBackground.Refresh(false, true);
+        ModMusic.MusicRefreshPlay(false, true);
+        // 扩展按钮
+        BtnExtraUpdateRestart.ShowWhen = BtnExtraUpdateRestart_ShowCheck;
+        BtnExtraDownload.ShowWhen = BtnExtraDownload_ShowCheck;
+        BtnExtraBack.ShowWhen = BtnExtraBack_ShowCheck;
+        BtnExtraApril.ShowWhen = BtnExtraApril_ShowCheck;
+        BtnExtraShutdown.ShowWhen = BtnExtraShutdown_ShowCheck;
+        BtnExtraLog.ShowWhen = BtnExtraLog_ShowCheck;
+        BtnExtraApril.ShowRefresh();
+        // 初始化尺寸改变
+        if (!Config.Preference.LockWindowSize)
+            AddResizer();
+        else
+            RemoveResizer();
+        // 加载窗口
+
+        ThemeManager.ThemeRefresh();
+        ModSetup.ApplyAll();
+        Lifecycle.CurrentApplication.Resources["BlurSamplingRate"] = Config.Preference.Blur.SamplingRate * 0.01d;
+        Lifecycle.CurrentApplication.Resources["BlurType"] = Config.Preference.Blur.KernelType;
+        if (Config.Preference.Blur.IsEnabled)
+            Lifecycle.CurrentApplication.Resources["BlurRadius"] = Config.Preference.Blur.Radius * 1.0d;
+        else
+            Lifecycle.CurrentApplication.Resources["BlurRadius"] = 0.0d;
+
+        // #If DEBUG Then
+        // MinHeight = 50
+        // MinWidth = 50
+        // #End If
+        Topmost = false;
+        if (ModMain.frmStart is not null)
+            ModMain.frmStart.Close(new TimeSpan(0, 0, 0, 0, (int)Math.Round(400d / ModAnimation.aniSpeed)));
+        // 更改窗口
+        // Top = (GetWPFSize(My.Computer.Screen.WorkingArea.Height) - Height) / 2
+        // Left = (GetWPFSize(My.Computer.Screen.WorkingArea.Width) - Width) / 2
+        isSizeSaveable = true;
+        ShowWindowToTop();
+        var hwndSource = (HwndSource)PresentationSource.FromVisual(this);
+        hwndSource.AddHook(WndProc);
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            ModAnimation.EndStartupGate();
+            isWindowLoadFinished = true;
+            if (Config.Preference.UseLegacyShell && Application.Current.MainWindow == this)
+                LegacyLauncherSwitch.TrySwitchToLegacy(this, isStartup: true);
+            ModBase.Log($"[System] DPI：{ModBase.dpi}，系统版本：{Environment.OSVersion.VersionString}，PCL 位置：{Basics.ExecutablePath}");
+        }));
+        ModMain.TimerMainStart();
+        // 特殊版本提示
+        ModBase.RunInNewThread(() =>
+        {
+            // 特殊版本提示
+            try
+            {
+
+
+#if DEBUG || DEBUGCI
+
+                if (Environment.GetEnvironmentVariable("PCL_DISABLE_DEBUG_HINT") is null)
+                {
+
+#if DEBUG
+                    var hint = Lang.Text("Main.SpecialVersion.DebugHint");
+#else
+                    var hint = Lang.Text("Main.SpecialVersion.CiHint");
+#endif
+
+                    ModMain.MyMsgBox(
+                        $"{hint}{"\r\n"}{"\r\n"}{Lang.Text("Main.SpecialVersion.HideHintNotice")}",
+                        Lang.Text("Main.SpecialVersion.Title"), Lang.Text("Main.SpecialVersion.IUnderstand"), Lang.Text("Main.SpecialVersion.OpenDownloadPageAndExit"), isWarn: true, button2Action: () =>
+                        {
+                            ModBase.OpenWebsite("https://github.com/Hydrogen-Peroxide/PCL-Symbio-Edition");
+                            EndProgram(false);
+                        });
+                }
+
+
+#endif
+                // EULA 提示
+                if (!States.System.LauncherEula)
+                    switch (ModMain.MyMsgBox(Lang.Text("Main.Eula.Message"), Lang.Text("Main.Eula.Title"), Lang.Text("Common.Action.Agree"), Lang.Text("Common.Action.Decline"), Lang.Text("Main.Eula.View"),
+                                button3Action: () => ModBase.OpenWebsite("https://shimo.im/docs/rGrd8pY8xWkt6ryW")))
+                    {
+                        case 1:
+                            {
+                                States.System.LauncherEula = true;
+                                break;
+                            }
+                        case 2:
+                            {
+                                EndProgram(false);
+                                break;
+                            }
+                    }
+
+                // SE 版本说明（每个版本首次启动时显示，可选择不再提示）
+                if (!States.System.SeVersionNoticeDisabled && !States.System.SeVersionNoticeShown)
+                {
+                    States.System.SeVersionNoticeShown = true;
+                    if (ModMain.MyMsgBoxMarkdown(
+                            Lang.Text("Main.SeVersionNotice.Body"),
+                            Lang.Text("Main.SeVersionNotice.Title"), Lang.Text("Main.SeVersionNotice.Confirm"), Lang.Text("Common.Hint.DoNotShowAgain")) == 2)
+                        States.System.SeVersionNoticeDisabled = true;
+                }
+                TelemetryConsentDialog.Schedule(this);
+                // 启动加载器池
+                try
+                {
+                    ModDownload.dlClientListMojangLoader.Start(1); // PCL 会同时根据这里的加载结果决定是否使用官方源进行下载
+                    RunCountSub();
+                    // SE 版：更新源已换为 PCL-Symbio-Edition 的 GitHub Release，保留自动更新检查
+                    // 启用该加载器会同时加载公告与启动器的更新检查（GitHub 源不返回公告，因此不会出现 CE 公告）
+                    UpdateManager.serverLoader.Start(1);
+                    ModBase.RunInNewThread(ModMain.TryClearTaskTemp, "TryClearTaskTemp", ThreadPriority.BelowNormal);
+                }
+                catch (Exception ex)
+                {
+                    ModBase.Log(
+                        ex,
+                        "初始化加载池运行失败",
+                        ModBase.LogLevel.Feedback,
+                        userSummary: Lang.Text("Main.Error.OperationFailed"));
+                }
+
+                HardwareInfo.GetHardwareInfo();
+            }
+            catch (Exception ex)
+            {
+                ModBase.Log(
+                    ex,
+                    "初始弹窗提示运行失败",
+                    ModBase.LogLevel.Feedback,
+                    userSummary: Lang.Text("Main.Error.OperationFailed"));
+            }
+        }, "Start Loader", ThreadPriority.BelowNormal);
+
+        ModBase.Log($"[Start] 第三阶段加载用时：{TimeUtils.GetTimeTick() - ModBase.applicationStartTick} ms");
+    }
+
+    // 根据打开次数触发的事件
+    private void RunCountSub()
+    {
+        States.System.StartupCount += 1;
+    }
+
+    // 升级与降级事件
+    private void UpgradeSub(int lastVersionCode)
+    {
+        ModBase.Log("[Start] 版本号从 " + lastVersionCode + " 升高到 " + ModBase.versionCode);
+        States.System.LastVersion = ModBase.versionCode;
+        // 检查有记录的最高版本号
+        int lowerVersionCode;
+#if BETA
+        lowerVersionCode = States.System.LastBetaVersion;
+        if (lowerVersionCode < ModBase.versionCode)
+        {
+            States.System.LastBetaVersion = ModBase.versionCode;
+            ModBase.Log($"[Start] 最高版本号从 {lowerVersionCode} 升高到 {ModBase.versionCode}");
+        }
+#else
+        lowerVersionCode = States.System.LastAlphaVersion;
+        if (lowerVersionCode < ModBase.versionCode)
+        {
+            States.System.LastAlphaVersion = ModBase.versionCode;
+            ModBase.Log($"[Start] 最高版本号从 {lowerVersionCode} 升高到 {ModBase.versionCode}");
+        }
+#endif
+        // 被移除的窗口设置选项 (Commit 3161488 2026/1/23)
+        if ((int)Config.Launch.GameWindowMode == 5)
+            Config.Launch.GameWindowMode = GameWindowSizeMode.Default;
+
+        // SE 版：禁用 CE 公告
+        // UpdateManager.ShowCEAnnounce();
+        // 输出更新日志
+        if (lastVersionCode <= 0)
+            return;
+        if (lowerVersionCode >= ModBase.versionCode)
+            return;
+        ShowUpdateLog();
+        // 每个版本首次启动时重新展示版本说明
+        States.System.SeVersionNoticeShown = false;
+        
+        // 重置自定义主页配置
+        if (lastVersionCode < 521 && Config.Preference.Homepage.SelectedPreset >= 3)
+        {
+            Config.Preference.Homepage.SelectedPreset = 0;
+            ModMain.MyMsgBox(Lang.Text("Main.HomepageReset.Content"), Lang.Text("Main.HomepageReset.Title"));
+        }
+    }
+
+    private void DowngradeSub(int lastVersionCode)
+    {
+        ModBase.Log("[Start] 版本号从 " + lastVersionCode + " 降低到 " + ModBase.versionCode);
+        States.System.LastVersion = ModBase.versionCode;
+    }
+
+    #endregion
+
+    #region 自定义窗口
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        // 硬件加速
+        if (Config.System.DisableHardwareAcceleration)
+        {
+            var hwndSource = PresentationSource.FromVisual(this) as HwndSource;
+            if (hwndSource is not null) hwndSource.CompositionTarget.RenderMode = RenderMode.SoftwareOnly;
+        }
+
+        base.OnSourceInitialized(e);
+    }
+
+    // 关闭
+    private void FormMain_Closing(object sender, CancelEventArgs e)
+    {
+        if (windowCloseRequested || Lifecycle.HasShutdownStarted)
+        {
+            e.Cancel = false;
+            return;
+        }
+        EndProgram(true);
+        e.Cancel = true;
+    }
+
+    /// <summary>
+    ///     正常关闭程序。程序将在执行此方法后约 0.3s 退出。
+    /// </summary>
+    /// <param name="sendWarning">是否在还有下载任务未完成时发出警告。</param>
+    /// <param name="isUpdating">是否正在更新重启</param>
+    public void EndProgram(bool sendWarning, bool isUpdating = false)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.Invoke(() => EndProgram(sendWarning, isUpdating));
+            return;
+        }
+        // Guard both the confirmation dialog and the animation against repeated close requests.
+        if (windowCloseRequested) return;
+        windowCloseRequested = true;
+        var closeStarted = false;
+        try
+        {
+            // 发出警告
+            if (sendWarning && ModNet.HasDownloadingTask())
+            {
+                if (ModMain.MyMsgBox(Lang.Text("Main.Exit.HasDownloadingTask"), Lang.Text("Common.Dialog.Title"), Lang.Text("Common.Action.Confirm"), Lang.Text("Common.Action.Cancel")) == 1)
+                    // 强行结束下载任务
+                    ModBase.RunInNewThread(() =>
+                    {
+                        ModBase.Log("[System] 正在强行停止任务");
+                        foreach (var Task in DownloadTasks.GetActive())
+                            Task.Abort();
+                    }, "强行停止下载任务");
+                else
+                    return;
+            }
+
+            // 存储上次使用的档案编号
+            ModProfile.SaveProfile();
+            // 清理视频背景
+            VideoBack.Stop();
+            VideoBack.Source = null;
+            VideoBack.Close();
+            _helper.RemoveHook();
+            ModBase.Log("[System] 收到关闭指令");
+            BeginWindowClose(isUpdating);
+            closeStarted = true;
+        }
+        finally
+        {
+            // Cancelling the download warning must leave the window usable and closable.
+            if (!closeStarted) windowCloseRequested = false;
+        }
+    }
+
+    private static bool isLogShown;
+
+    public static void EndProgramForce(ModBase.ProcessReturnValues returnCode = ModBase.ProcessReturnValues.Success,
+        bool force = true, bool isUpdating = false)
+    {
+        // On Error Resume Next
+        ModBase.isProgramEnded = true;
+        ModAnimation.AniBeginControl();
+        if (UpdateManager.isUpdateWaitingRestart && !isUpdating)
+            UpdateManager.UpdateRestart(false, false);
+        if (returnCode == ModBase.ProcessReturnValues.Exception)
+        {
+            if (!isLogShown)
+            {
+                ModBase.FeedbackInfo();
+                ModBase.Log("请在 https://github.com/Hydrogen-Peroxide/PCL-Symbio-Edition 提交错误报告，以便于解决此问题！（这也有可能是原版 PCL 的问题）");
+                isLogShown = true;
+                ModBase.ShellOnly(LogWrapper.CurrentLogger.CurrentLogFiles.Last());
+            }
+
+            Thread.Sleep(500); // 防止 PCL 在记事本打开前就被掐掉
+        }
+
+        ModBase.Log("[System] 程序已退出，返回值：" + ModBase.GetStringFromEnum(returnCode));
+        // If ReturnCode <> ProcessReturnValues.Success Then Environment.Exit(ReturnCode)
+        // Process.GetCurrentProcess.Kill()
+        Lifecycle.Shutdown((int)returnCode, force);
+    }
+
+    private void BtnTitleClose_Click(object sender, EventArgs e)
+    {
+        EndProgram(true);
+    }
+
+    // 移动
+    private void FormDragMove(object sender, MouseButtonEventArgs e)
+    {
+        // On Error Resume Next
+        if (((Grid)sender).IsMouseDirectlyOver)
+            DragMove();
+    }
+
+    // 改变大小
+    /// <summary>
+    ///     是否可以向注册表储存尺寸改变信息。以此避免初始化时误储存。
+    /// </summary>
+    public bool isSizeSaveable;
+
+    private void FormMain_SizeChanged(object? sender = null, EventArgs? e = null)
+    {
+        if (isSizeSaveable)
+        {
+            States.UI.WindowHeight = Height;
+            States.UI.WindowWidth = Width;
+        }
+
+        if (WindowState == WindowState.Maximized)
+            WindowState = WindowState.Normal; // 修复 #1938
+    }
+
+    private void PanBack_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        RectForm.Rect = new Rect(e.NewSize);
+        UpdateWindowShape();
+    }
+
+    // 最小化
+    private void BtnTitleMin_Click(object sender, EventArgs e)
+    {
+        WindowState = WindowState.Minimized;
+    }
+
+    private void BtnTitleHelp_Click(object sender, EventArgs e)
+    {
+        ModBase.OpenWebsite("https://www.bilibili.com/video/BV1uT4y1P7CX");
+    }
+
+    #endregion
+
+    #region 窗体事件
+
+    public void AddResizer()
+    {
+        ResizeMode = ResizeMode.CanResize;
+    }
+
+    public void RemoveResizer()
+    {
+        ResizeMode = ResizeMode.CanMinimize;
+    }
+
+    // 按键事件
+    private void FormMain_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (Verification.IsVisible) return;
+        if (e.IsRepeat)
+            return;
+        // 调用弹窗：回车选择第一个，Esc 选择最后一个
+        if (PanMsg.Children.Count > 0)
+        {
+            if (e.Key == Key.Enter)
+            {
+                var msg = PanMsg.Children[0];
+                Action? enterAction = msg switch
+                {
+                    InputDialog input => () => input.Btn1_Click(sender, null),
+                    SelectionDialog select => () => select.Btn1_Click(sender, null),
+                    TextDialog text => () => text.Btn1_Click(sender, null),
+                    MarkdownDialog markdown => () => markdown.Btn1_Click(sender, null),
+                    AuthenticationDialog login => () => login.Btn1_Click(sender, null),
+                    _ => null
+                };
+                enterAction?.Invoke();
+                return;
+            }
+
+            if (e.Key == Key.Escape)
+            {
+                var msg = PanMsg.Children[0];
+                Action? escapeAction = msg switch
+                {
+                    InputDialog input => input.Btn2.Visibility == Visibility.Visible
+                        ? () => input.Btn2_Click(sender, null)
+                        : () => input.Btn1_Click(sender, null),
+                    SelectionDialog select => select.Btn2.Visibility == Visibility.Visible
+                        ? () => select.Btn2_Click(sender, null)
+                        : () => select.Btn1_Click(sender, null),
+                    TextDialog text => text.Btn3.Visibility == Visibility.Visible
+                        ? () => text.Btn3_Click(sender, null)
+                        : text.Btn2.Visibility == Visibility.Visible
+                            ? () => text.Btn2_Click(sender, null)
+                            : () => text.Btn1_Click(sender, null),
+                    MarkdownDialog markdown => markdown.Btn3.Visibility == Visibility.Visible
+                        ? () => markdown.Btn3_Click(sender, null)
+                        : markdown.Btn2.Visibility == Visibility.Visible
+                            ? () => markdown.Btn2_Click(sender, null)
+                            : () => markdown.Btn1_Click(sender, null),
+                    AuthenticationDialog login => login.Btn3.Visibility == Visibility.Visible
+                        ? () => login.Btn3_Click(sender, null)
+                        : () => login.Btn1_Click(sender, null),
+                    _ => null
+                };
+                escapeAction?.Invoke();
+                return;
+            }
+        }
+
+        // 按 ESC 返回上一级
+        if (e.Key == Key.Escape)
+            TriggerPageBack();
+        // 更改隐藏实例可见性
+        if (e.Key == Key.F11 && pageCurrent == PageType.InstanceSelect)
+        {
+            ModInstanceList.ShowHidden = !ModInstanceList.ShowHidden;
+            ModLoader.LoaderFolderRun(ModInstanceList.mcInstanceListLoader, ModFolder.mcFolderSelected,
+                ModLoader.LoaderFolderRunType.ForceRun, 1, @"versions\");
+            return;
+        }
+
+        // 更改功能隐藏可见性
+        if (e.Key == Key.F12)
+        {
+            ShellNavigation.RevealHidden = !ShellNavigation.RevealHidden;
+            if (ShellNavigation.RevealHidden)
+                HintService.Hint(Lang.Text("Main.HiddenFeature.Disabled"), HintType.Success);
+            else
+                HintService.Hint(Lang.Text("Main.HiddenFeature.Enabled"), HintType.Success);
+            return;
+        }
+
+        // 按 F5 刷新页面
+        if (e.Key == Key.F5)
+        {
+            if (pageLeft is IRefreshable)
+                ((IRefreshable)pageLeft).Refresh();
+            if (pageRight is IRefreshable)
+                ((IRefreshable)pageRight).Refresh();
+            else
+                InlineHomepageRefresh?.Refresh();
+            return;
+        }
+
+        // 调用启动游戏
+        if (e.Key == Key.Enter && pageCurrent == PageType.Launch)
+        {
+            if (ModMain.isAprilEnabled && !ModMain.isAprilGiveup)
+                HintService.Hint(Lang.Text("Main.April.Nope"));
+            else
+                LaunchSelectedEdition();
+        }
+
+        // 修复按下 Alt 后误认为弹出系统菜单导致的冻结
+        if (e.SystemKey == Key.LeftAlt || e.SystemKey == Key.RightAlt)
+            e.Handled = true;
+    }
+
+    private void FormMain_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        // 鼠标侧键返回上一级
+        if (ModMain.frmMain!.PanMsg.Children.Count > 0 || ModMain.WaitingMyMsgBox.Any())
+            return; // 弹窗中（#5513）
+        if (e.ChangedButton == MouseButton.XButton1 || e.ChangedButton == MouseButton.XButton2)
+            TriggerPageBack();
+    }
+
+    private void TriggerPageBack()
+    {
+        if (PanMainRight.Child is IWorkspaceBackAction action && action.TryGoBack()) return;
+        PageBack();
+    }
+
+    // 切回窗口
+    internal void RefreshResourceManagement(ModComp.CompType resource, bool force = false)
+    {
+        if (PanMainRight.Child is ResourceManagerView view && view.ResourceType == resource)
+            view.ReloadCompFileList(force);
+    }
+
+    internal void RefreshWorldDatapacks(bool force = false) =>
+        (PanMainRight.Child as WorldDatapacksView)?.ReloadDatapackFileList(force);
+
+    internal void RefreshResourceAvailability() =>
+        (PanMainRight.Child as ResourceUnavailableView)?.BtnDownload_Loaded();
+
+    private void FormMain_Activated(object sender, EventArgs e)
+    {
+        try
+        {
+            if (Config.Download.Comp.ReadClipboard)
+                ModComp.CompClipboard.GetClipboardResource();
+            if (pageCurrent == PageType.InstanceSetup && PanMainRight.Child is ResourceManagerView manager)
+                manager.ReloadCompFileList();
+            else if (pageCurrent == PageType.InstanceSelect)
+            {
+                // 实例选择自动刷新
+                ModLoader.LoaderFolderRun(ModInstanceList.mcInstanceListLoader, ModFolder.mcFolderSelected,
+                    ModLoader.LoaderFolderRunType.RunOnUpdated, 1, @"versions\");
+            }
+            else if (PanMainRight.Child is WorldDatapacksView datapacks)
+                datapacks.ReloadDatapackFileList();
+        }
+        catch (Exception ex)
+        {
+            ModBase.Log(
+                ex,
+                "切回窗口时出错",
+                ModBase.LogLevel.Feedback,
+                userSummary: Lang.Text("Main.Error.OperationFailed"));
+        }
+    }
+
+    private IDataObject _HandleDrag_PrevData;
+    private DragDropEffects _HandleDrag_PrevEffects;
+
+    // 文件拖放
+    private void HandleDrag(object sender, DragEventArgs e)
+    {
+        try
+        {
+            if (e.Handled && e.Effects != DragDropEffects.None)
+                return;
+            // 缓存
+            e.Handled = true;
+            if (ReferenceEquals(e.Data, _HandleDrag_PrevData))
+            {
+                e.Effects = _HandleDrag_PrevEffects;
+                return;
+            }
+
+            // 确定拖放效果
+            e.Effects = DragDropEffects.None;
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] { Length: 1 } modpack &&
+                BedrockModpackV2.IsDedicatedPackFileName(modpack[0]))
+            {
+                e.Effects = DragDropEffects.Copy;
+            }
+            else if (e.Data.GetDataPresent(DataFormats.Text))
+            {
+                var str = (string)e.Data.GetData(DataFormats.Text);
+                if (str.StartsWithF("authlib-injector:yggdrasil-server:"))
+                    e.Effects = DragDropEffects.Copy;
+                else if (str.StartsWithF("file:///")) e.Effects = DragDropEffects.Copy;
+            }
+            else if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                var files = (string[])e.Data.GetData(DataFormats.FileDrop);
+                if (files is not null && files.Length > 0) e.Effects = DragDropEffects.Link;
+            }
+
+            _HandleDrag_PrevData = e.Data;
+            _HandleDrag_PrevEffects = e.Effects;
+            ModBase.Log("[System] 设置拖放类型：" + ModBase.GetStringFromEnum(e.Effects));
+        }
+        catch (Exception ex)
+        {
+            ModBase.Log(
+                ex,
+                "处理拖放时出错",
+                ModBase.LogLevel.Feedback,
+                userSummary: Lang.Text("Main.Error.OperationFailed"));
+        }
+    }
+
+    private void FrmMain_PreviewDrop(object sender, DragEventArgs e)
+    {
+        // 子控件可能先接收文件拖放，专用整合包由窗口统一处理。
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: 1 } files ||
+            !BedrockModpackV2.IsDedicatedPackFileName(files[0]))
+            return;
+
+        e.Handled = true;
+        e.Effects = DragDropEffects.Copy;
+        FileDrag(files);
+    }
+
+    private void FrmMain_Drop(object sender, DragEventArgs e)
+    {
+        try
+        {
+            if (e.Data.GetDataPresent(DataFormats.Text))
+            {
+                // 获取文本
+                try
+                {
+                    var str = (string)e.Data.GetData(DataFormats.Text);
+                    ModBase.Log("[System] 接受文本拖拽：" + str);
+                    if (str.StartsWithF("authlib-injector:yggdrasil-server:"))
+                    {
+                        // Authlib 拖拽
+                        e.Handled = true;
+                        e.Effects = DragDropEffects.Copy;
+                        var authlibServer =
+                            WebUtility.UrlDecode(str.Substring("authlib-injector:yggdrasil-server:".Length));
+                        ModBase.Log("[System] Authlib 拖拽：" + authlibServer);
+                        if (!new HttpValidator().Validate(authlibServer).IsValid)
+                        {
+                            HintService.Hint(Lang.Text("Main.FileDrag.AuthlibInvalid", authlibServer), HintType.Error);
+                            return;
+                        }
+
+                        if (ModMain.MyMsgBox(Lang.Text("Main.FileDrag.CreateAuthlibProfile", authlibServer), Lang.Text("Main.FileDrag.CreateAuthlibProfileTitle"),
+                                Lang.Text("Common.Action.Confirm"), Lang.Text("Common.Action.Cancel")) == 2)
+                            return;
+                        ModProfile.SelectProfile(null);
+                        ModBase.RunInUi(() =>
+                        {
+                            ShowAccountLogin(ModLaunch.McLoginType.Auth, authlibServer);
+                        });
+                        if (pageCurrent == PageType.InstanceSetup && PageCurrentSub == PageSubType.VersionSetup)
+                            // 正在服务器选项页，需要刷新设置项显示
+                            (PanMainRight.Child as InstanceSettingsView)?.Reload();
+                    }
+                    else if (str.StartsWithF("file:///"))
+                    {
+                        // 文件拖拽（例如从浏览器下载窗口拖入）
+                        var filePath = WebUtility.UrlDecode(str).Substring("file:///".Length).Replace("/", @"\");
+                        e.Handled = true;
+                        e.Effects = DragDropEffects.Copy;
+                        FileDrag(new List<string> { filePath });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    ModBase.Log(ex, "无法接取文本拖拽事件", ModBase.LogLevel.Developer);
+                }
+            }
+            else if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                // 获取文件并检查
+                var filePathRaw = e.Data.GetData(DataFormats.FileDrop);
+                if (filePathRaw is null) // #2690
+                {
+                    HintService.Hint(Lang.Text("Main.FileDrag.ExtractFirst"), HintType.Error);
+                    return;
+                }
+
+                e.Handled = true;
+                e.Effects = DragDropEffects.Link;
+                FileDrag((IEnumerable<string>)filePathRaw);
+            }
+        }
+        catch (Exception ex)
+        {
+            ModBase.Log(
+                ex,
+                "接取拖拽事件失败",
+                ModBase.LogLevel.Feedback,
+                userSummary: Lang.Text("Main.Error.OperationFailed"));
+        }
+    }
+
+    private void FileDrag(IEnumerable<string> filePathList)
+    {
+        ModBase.RunInNewThread(() =>
+        {
+            var draggedFiles = filePathList.ToArray();
+            if (draggedFiles.Length == 0)
+            {
+                HintService.Hint(Lang.Text("Main.FileDrag.FileNotFound", ""),
+                    HintType.Error);
+                return;
+            }
+
+            var filePath = draggedFiles[0];
+            ModBase.Log("[System] 接受文件拖拽：" + filePath +
+                        (draggedFiles.Length > 1 ? $" 等 {draggedFiles.Length} 个文件" : ""),
+                ModBase.LogLevel.Developer);
+            // 基础检查
+            if (Directory.Exists(filePath) && !File.Exists(filePath))
+            {
+                HintService.Hint(Lang.Text("Main.FileDrag.FileOnly"), HintType.Error);
+                return;
+            }
+
+            if (!File.Exists(filePath))
+            {
+                HintService.Hint(Lang.Text("Main.FileDrag.FileNotFound", filePath), HintType.Error);
+                return;
+            }
+
+            var files = draggedFiles.Where(File.Exists).ToArray();
+            if (files.Length != draggedFiles.Length)
+            {
+                HintService.Hint(Lang.Text("Main.FileDrag.FileNotFound",
+                    draggedFiles.First(path => !File.Exists(path))), HintType.Error);
+                return;
+            }
+
+            // 基岩版附加包是内容识别型文件，先于 Java 模组 / 整合包 / 存档处理
+            if (files.All(ModBedrockAddons.IsAddonFile))
+            {
+                BedrockAddonImportService.Import(files, RefreshBedrockAddonViews);
+                return;
+            }
+
+            if (files.Length == 1 && BedrockModpackV2.IsDedicatedPackFileName(filePath))
+            {
+                ModBase.RunInUi(() => _ = BedrockLaunchSession.Current.ImportModpackV2Async(filePath));
+                return;
+            }
+
+            // 多文件拖拽
+            if (filePathList.Count() > 1)
+            {
+                // 检查是否为同类型文件
+                var firstExtension = filePathList.First().AfterLast(".").ToLower();
+                var allSameType = filePathList.All(f => (f.AfterLast(".").ToLower() ?? "") == (firstExtension ?? ""));
+
+                if (allSameType &&
+                    new[] { "jar", "litemod", "disabled", "old", "litematic", "nbt", "schematic", "schem" }.Contains(
+                        firstExtension))
+                {
+                }
+                // 允许同类型的 Mod 文件或投影文件批量拖拽
+                else
+                {
+                    HintService.Hint(Lang.Text("Main.FileDrag.SameTypeOnly"), HintType.Error);
+                    return;
+                }
+            }
+
+            // 主页
+            var extension = filePath.AfterLast(".").ToLower();
+            if (extension == "xaml")
+            {
+                ModBase.Log("[System] 文件后缀为 XAML，作为主页加载");
+                if (File.Exists(ModBase.exePath + @"PCL\Custom.xaml"))
+                    if (ModMain.MyMsgBox(Lang.Text("Main.FileDrag.HomepageExists"), Lang.Text("Main.FileDrag.OverwriteTitle"), Lang.Text("Common.Action.Overwrite"), Lang.Text("Common.Action.Cancel")) == 2)
+                        return;
+
+                ModBase.CopyFile(filePath, ModBase.exePath + @"PCL\Custom.xaml");
+                ModBase.RunInUi(() =>
+                {
+                    Config.Preference.Homepage.Type = 1;
+                    HomepageContent.RequestRefresh();
+                    HintService.Hint(Lang.Text("Main.FileDrag.HomepageLoaded"), HintType.Success);
+                });
+                return;
+            }
+
+            // 安装 Mod
+            if (ResourceManagerView.InstallMods(filePathList))
+                return;
+            // 安装投影文件
+            if (new[] { "litematic", "nbt", "schematic", "schem" }.Contains(extension))
+            {
+                ModBase.Log($"[System] 文件为 {extension} 格式，尝试作为原理图安装");
+                // 获取当前文件夹路径（如果在资源管理页面）
+                string targetFolderPath = null;
+                if (PanMainRight.Child is ResourceManagerView { ResourceType: ModComp.CompType.Schematic } schematics)
+                    targetFolderPath = schematics.CurrentFolderPath;
+                ResourceManagerView.InstallCompFiles(filePathList, ModComp.CompType.Schematic, targetFolderPath);
+                return;
+            }
+
+            // 处理资源安装
+            if (pageCurrent == PageType.InstanceSetup && new[] { "zip" }.Any(i => (i ?? "") == (extension ?? "")))
+                switch (PageCurrentSub)
+                {
+                    case PageSubType.VersionWorld:
+                    {
+                        var destFolder = InstanceWorkspace.Current.PathIndie + @"saves\" +
+                                         ModBase.GetFileNameWithoutExtentionFromPath(filePath);
+                        var destLevelDat = Path.Combine(destFolder, "level.dat");
+                        if (Directory.Exists(destFolder))
+                        {
+                            HintService.Hint(Lang.Text("Main.FileDrag.SameFolderExists", destFolder), HintType.Error);
+                            return;
+                        }
+
+                        var extractFolder = Path.Combine(ModBase.pathTemp, "Cache", "WorldImport", ModBase.GetUuid().ToString());
+                        try
+                        {
+                            ModBase.ExtractFile(filePath, extractFolder);
+                            var saveRoot = SaveImportHelper.GetSaveRootDirectory(extractFolder);
+                            if (saveRoot is null)
+                            {
+                                HintService.Hint(Lang.Text("Main.FileDrag.SaveNotFound"), HintType.Error);
+                                return;
+                            }
+
+                            ModBase.CopyDirectory(saveRoot, destFolder);
+                            if (!File.Exists(destLevelDat))
+                            {
+                                if (Directory.Exists(destFolder))
+                                    ModBase.DeleteDirectory(destFolder, true);
+                                HintService.Hint(Lang.Text("Main.FileDrag.SaveInvalid"), HintType.Error);
+                                return;
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            if (Directory.Exists(destFolder))
+                                ModBase.DeleteDirectory(destFolder, true);
+                            ModBase.Log(
+                                ex,
+                                Lang.Text("Main.FileDrag.SaveImportFailed"),
+                                ModBase.LogLevel.Hint,
+                                userSummary: Lang.Text("Main.FileDrag.SaveImportFailed"));
+                            return;
+                        }
+                        finally
+                        {
+                            if (Directory.Exists(extractFolder))
+                                ModBase.DeleteDirectory(extractFolder, true);
+                        }
+
+                        HintService.Hint(Lang.Text("Main.FileDrag.Imported", ModBase.GetFileNameWithoutExtentionFromPath(filePath)),
+                            HintType.Success);
+                        ModBase.RunInUi(() => (PanMainRight.Child as WorldLibraryView)?.Reload());
+                        return;
+                    }
+                    case PageSubType.VersionResourcePack:
+                    {
+                        var destFile = InstanceWorkspace.Current.PathIndie + @"resourcepacks\" +
+                                       ModBase.GetFileNameFromPath(filePath);
+                        if (File.Exists(destFile))
+                        {
+                            HintService.Hint(Lang.Text("Main.FileDrag.SameFileExists", destFile), HintType.Error);
+                            return;
+                        }
+
+                        ModBase.CopyFile(filePath, destFile);
+                        HintService.Hint(Lang.Text("Main.FileDrag.Imported", ModBase.GetFileNameFromPath(filePath)), HintType.Success);
+                        ModBase.RunInUi(() => RefreshResourceManagement(ModComp.CompType.ResourcePack));
+                        return;
+                    }
+                    case PageSubType.VersionShader:
+                    {
+                        var destFile = InstanceWorkspace.Current.PathIndie + @"shaderpacks\" +
+                                       ModBase.GetFileNameFromPath(filePath);
+                        if (File.Exists(destFile))
+                        {
+                            HintService.Hint(Lang.Text("Main.FileDrag.SameFileExists", destFile), HintType.Error);
+                            return;
+                        }
+
+                        ModBase.CopyFile(filePath, destFile);
+                        HintService.Hint(Lang.Text("Main.FileDrag.Imported", ModBase.GetFileNameFromPath(filePath)), HintType.Success);
+                        ModBase.RunInUi(() => RefreshResourceManagement(ModComp.CompType.Shader));
+                        return;
+                    }
+                }
+
+            // 处理投影文件
+            if (pageCurrent == PageType.InstanceSetup &&
+                new[] { "litematic", "nbt", "schematic", "schem" }.Contains(extension) &&
+                PageCurrentSub == PageSubType.VersionSchematic)
+            {
+                var destFile = InstanceWorkspace.Current.PathIndie + @"schematics\" +
+                               ModBase.GetFileNameFromPath(filePath);
+                if (File.Exists(destFile))
+                {
+                    HintService.Hint(Lang.Text("Main.FileDrag.SameFileExists", destFile), HintType.Error);
+                    return;
+                }
+
+                Directory.CreateDirectory(InstanceWorkspace.Current.PathIndie + @"schematics\");
+                ModBase.CopyFile(filePath, destFile);
+                HintService.Hint(Lang.Text("Main.FileDrag.Imported", ModBase.GetFileNameFromPath(filePath)), HintType.Success);
+                ModBase.RunInUi(() => RefreshResourceManagement(ModComp.CompType.Schematic));
+                return;
+            }
+
+            // 安装整合包
+            if (new[] { "zip", "rar", "mrpack" }.Any(t =>
+                    (t ?? "") == (extension ?? ""))) // 部分压缩包是 zip 格式但后缀为 rar，总之试一试
+            {
+                ModBase.Log("[System] 文件为压缩包，尝试作为整合包安装");
+                try
+                {
+                    ModModpack.ModpackInstall(filePath);
+                    return;
+                }
+                catch (ModBase.CancelledException ex)
+                {
+                    return; // 用户主动取消
+                }
+                catch (Exception ex)
+                {
+                    // 安装失败，继续往后尝试
+                }
+            }
+
+            // 错误报告分析
+            do
+            {
+                try
+                {
+                    ModBase.Log("[System] 尝试进行错误报告分析");
+                    var analyzer = new CrashAnalyzer(ModBase.GetUuid());
+                    analyzer.Import(filePath);
+                    if (!analyzer.Prepare())
+                        break;
+                    analyzer.Analyze();
+                    analyzer.Output(true, new List<string>());
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    ModBase.Log(
+                        ex,
+                        "自主错误报告分析失败",
+                        ModBase.LogLevel.Feedback,
+                        userSummary: Lang.Text("Main.Error.OperationFailed"));
+                }
+            } while (false);
+
+            // 未知操作
+            HintService.Hint(Lang.Text("Main.FileDrag.UnknownOperation"));
+        }, "文件拖拽");
+    }
+
+    private void RefreshBedrockAddonViews()
+    {
+        ModBase.RunInUi(() =>
+        {
+            if (PanMainRight.Child is BedrockAddonsView addons) addons.RefreshData();
+            ModMain.frmBedrockInstanceLeft?.Refresh(FormMain.PageSubType.BedrockAddons);
+        });
+    }
+
+    // 接受到 Windows 窗体事件
+    public bool isSystemTimeChanged;
+
+    private bool _isLiveResizing;
+
+    private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
+    {
+        if (msg == 30)
+        {
+            var nowDate = DateTime.Now;
+            if (nowDate.Date == ModBase.applicationOpenTime.Date)
+            {
+                ModBase.Log("[System] 系统时间微调为：" + nowDate.ToLongDateString() + " " + nowDate.ToLongTimeString());
+                isSystemTimeChanged = false;
+            }
+            else
+            {
+                ModBase.Log("[System] 系统时间修改为：" + nowDate.ToLongDateString() + " " + nowDate.ToLongTimeString());
+                isSystemTimeChanged = true;
+            }
+        }
+        else if (msg == 400 * 16 + 2)
+        {
+            ModBase.Log("[System] 收到置顶信息：" + hwnd.ToInt64());
+            if (!isWindowLoadFinished)
+            {
+                ModBase.Log("[System] 窗口尚未加载完成，忽略置顶请求");
+                return nint.Zero;
+            }
+
+            ShowWindowToTop();
+            handled = true;
+        }
+        else if (msg == 26) // WM_SETTINGCHANGE
+        {
+            if (Marshal.PtrToStringAuto(lParam) == "ImmersiveColorSet")
+            {
+                ModBase.Log($"[System] 系统主题更改，深色模式：{SystemTheme.IsSystemInDarkMode()}");
+                if (Config.Preference.Theme.ColorMode == ColorMode.System &&
+                    (ThemeManager.IsDarkMode != SystemTheme.IsSystemInDarkMode())) ThemeService.RefreshColorMode();
+            }
+        }
+        else if (msg == 0x0219) // WM_ENTERSIZEMOVE：用户开始拖动窗口边缘/标题栏
+        {
+            // 拉伸期间沿用上一帧的模糊纹理，停止逐帧重建壁纸位图；结束后立即恢复。
+            PCLLF.Wpf.Glass.GlassMaterial.SetDeferWallpaperBlur(this, true);
+        }
+        else if (msg == 0x0223) // WM_EXITSIZEMOVE
+        {
+            PCLLF.Wpf.Glass.GlassMaterial.SetDeferWallpaperBlur(this, false);
+            ModBase.RunInUi(() => RefreshShellBackdrop(shell!));
+        }
+
+        return nint.Zero;
+    }
+
+    // 窗口隐藏与置顶
+    public bool Hidden
+    {
+        get => field;
+        set
+        {
+            if (field == value)
+                return;
+            field = value;
+            if (value)
+            {
+                // 隐藏
+                Left -= 10000d;
+                ShowInTaskbar = false;
+                Visibility = Visibility.Hidden;
+                ModBase.Log("[System] 窗口已隐藏，位置：(" + Left + "," + Top + ")");
+            }
+            else
+            {
+                // 取消隐藏
+                if (Left < -2000)
+                    Left += 10000d;
+                ShowWindowToTop();
+            }
+        }
+    }
+
+    // 解决龙猫的非通用实现史山
+    protected override void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+        if (Hidden)
+            Hidden = false;
+    }
+
+    /// <summary>
+    ///     把当前窗口拖到最前面。
+    /// </summary>
+    public void ShowWindowToTop()
+    {
+        ModBase.RunInUi(() =>
+        {
+            // 这一坨乱七八糟的，别改，改了指不定就炸了，自己电脑还复现不出来
+            Visibility = Visibility.Visible;
+            ShowInTaskbar = true;
+            WindowState = WindowState.Normal;
+            Hidden = false;
+            Topmost = true; // 偶尔 SetForegroundWindow 失效
+            Topmost = false;
+            ModMain.SetForegroundWindow(ModBase.frmHandle);
+            Focus();
+            ModBase.Log($"[System] 窗口已置顶，位置：({Left}, {Top}), {Width} x {Height}");
+        });
+    }
+
+    // 背景视频循环播放
+    private void VideoEnded(object sender, RoutedEventArgs e)
+    {
+        VideoBack.Position = TimeSpan.Zero;
+        ModVideoBack.VideoPlay();
+    }
+
+    // 最小化时暂停背景视频
+    private void WindowStateChanged(object sender, EventArgs e)
+    {
+        switch (WindowState)
+        {
+            case WindowState.Minimized:
+            {
+                ModVideoBack.isMinimized = true;
+                ModVideoBack.VideoPause();
+                break;
+            }
+            case WindowState.Normal:
+            {
+                ModVideoBack.isMinimized = false;
+                ModVideoBack.VideoPlay();
+                break;
+            }
+        }
+    }
+
+    #endregion
+
+    #region 切换页面
+
+    // 页面种类与属性
+    // 注意，这一枚举在 “切换页面” EventType 中调用，应视作公开 API 的一部分
+    /// <summary>
+    ///     页面种类。
+    /// </summary>
+    public enum PageType
+    {
+        /// <summary>
+        ///     启动。
+        /// </summary>
+        Launch = 0,
+
+        /// <summary>
+        ///     下载。
+        /// </summary>
+        Download = 1,
+
+        /// <summary>
+        ///     基岩版。
+        /// </summary>
+        Bedrock = 13,
+
+        /// <summary>
+        ///     联机。
+        /// </summary>
+        Tools = 3,
+
+        /// <summary>
+        ///     设置。
+        /// </summary>
+        Setup = 2,
+
+        /// <summary>
+        ///     实例选择。这是一个副页面。
+        /// </summary>
+        InstanceSelect = 5,
+
+        /// <summary>
+        ///     任务管理。这是一个副页面。
+        /// </summary>
+        TaskManager = 6,
+
+        /// <summary>
+        ///     实例设置。这是一个副页面。
+        /// </summary>
+        InstanceSetup = 7,
+
+        /// <summary>
+        ///     资源工程详情。这是一个副页面。
+        /// </summary>
+        CompDetail = 8,
+
+        /// <summary>
+        ///     帮助详情。这是一个副页面。
+        /// </summary>
+        HelpDetail = 9,
+
+        /// <summary>
+        ///     游戏实时日志。这是一个副页面。
+        /// </summary>
+        GameLog = 10,
+
+        /// <summary>
+        ///     存档详细管理，这是一个副页面。
+        /// </summary>
+        VersionSaves = 12,
+
+        /// <summary>
+        ///     基岩版实例选择。这是一个副页面。
+        /// </summary>
+        BedrockInstanceSelect = 14,
+
+        /// <summary>
+        ///     基岩版实例设置。这是一个副页面。
+        /// </summary>
+        BedrockInstance = 15,
+        SkinLibrary = 16,
+
+        /// <summary>
+        ///     联机大厅。这是一级页面。
+        /// </summary>
+        Lan = 17,
+        HomeContent = 18,
+        BedrockLibrary = 19,
+        LaunchLogs = 20,
+    }
+
+    /// <summary>
+    ///     次要页面种类。其数值必须与 StackPanel 中的下标一致。
+    /// </summary>
+    public enum PageSubType
+    {
+        Default = 0,
+        DownloadInstall = 1,
+        DownloadMod = 2,
+        DownloadPack = 3,
+        DownloadDataPack = 4,
+        DownloadResourcePack = 5,
+        DownloadShader = 6,
+        DownloadWorld = 7,
+        DownloadCompFavorites = 8,
+        DownloadClient = 9,
+        DownloadOptiFine = 10,
+        DownloadForge = 11,
+        DownloadNeoForge = 12,
+        DownloadCleanroom = 13,
+        DownloadFabric = 14,
+        DownloadLiteLoader = 16,
+        DownloadLabyMod = 17,
+        DownloadLegacyFabric = 18,
+        DownloadBedrockAddon = 19,
+        DownloadBedrockMap = 20,
+        DownloadBedrockMaterial = 21,
+        DownloadBedrockScript = 22,
+        DownloadBedrockSkin = 23,
+        DownloadBedrock = 24,
+        DownloadBedrockLip = 25,
+        SkinLibrarySkins = 26,
+        SkinLibraryCapes = 27,
+
+        SetupLaunch = 0,
+        SetupUI = 1,
+        SetupGameManage = 2,
+        SetupLink = 3,
+        SetupAbout = 4,
+        SetupLog = 5,
+        SetupFeedback = 6,
+        SetupUpdate = 7,
+        SetupJava = 9,
+        SetupLauncherMisc = 10,
+        SetupLauncherLanguage = 11,
+
+        ToolsSaves = 4,
+        ToolsDeviceInfo = 6,
+        ToolsSchematic = 7,
+        ToolsNetwork = 8,
+        ToolsSeed = 9,
+        ToolsTest = 3,
+
+        VersionOverall = 0,
+        VersionSetup = 1,
+        VersionExport = 2,
+        VersionWorld = 3,
+        VersionScreenshot = 4,
+        VersionMod = 5,
+        VersionModDisabled = 6,
+        VersionResourcePack = 7,
+        VersionShader = 8,
+        VersionSchematic = 9,
+        VersionInstall = 10,
+        VersionServer = 11,
+        VersionSaves = 12,
+        VersionModJarInJar = 13,
+        VersionLogs = 14,
+        BedrockActions = 30,
+        BedrockLoader = 31,
+        BedrockMods = 32,
+        BedrockScreenshots = 33,
+        BedrockServers = 34,
+        BedrockStats = 35,
+        BedrockAddons = 36,
+        BedrockDllMods = 37,
+        BedrockExport = 38,
+
+        VersionSavesInfo = 0,
+        VersionSavesDatapack = 1,
+    }
+
+    /// <summary>
+    ///     获取次级页面的名称。若并非次级页面则返回空字符串，故可以以此判断是否为次级页面。
+    /// </summary>
+    private string PageNameGet(PageStackData stack)
+    {
+        switch (stack.page)
+        {
+            case PageType.LaunchLogs: return Lang.Text("Launch.Right.Log.Title");
+            case PageType.HomeContent: return "主页内容与启动日志";
+            case PageType.BedrockLibrary: return "基岩版管理";
+            case PageType.InstanceSelect:
+            {
+                return Lang.Text("Main.Title.InstanceSelect");
+            }
+            case PageType.TaskManager:
+            {
+                return Lang.Text("Main.Title.TaskManager");
+            }
+            case PageType.GameLog:
+            {
+                return Lang.Text("Main.Title.GameLog");
+            }
+            case PageType.InstanceSetup:
+            {
+                return Lang.Text("Main.Title.InstanceSetup", InstanceWorkspace.Current is null ? Lang.Text("Common.State.Unknown") : InstanceWorkspace.Current.Name);
+            }
+            case PageType.CompDetail:
+            {
+                return Lang.Text("Main.Title.ResourceDownload", stack.additional.Value.CompProject.TranslatedName);
+            }
+            case PageType.HelpDetail:
+            {
+                return stack.helpPage?.Title ?? "";
+            }
+            case PageType.VersionSaves:
+            {
+                return Lang.Text("Main.Title.SaveManagement", ModBase.GetFolderNameFromPath(stack.additional.Value.SavePath));
+            }
+            case PageType.BedrockInstanceSelect:
+            {
+                return Lang.Text("Main.Title.BedrockInstanceSelect");
+            }
+            case PageType.BedrockInstance:
+            {
+                var versionId = Config.Launch.BedrockSelectedVersion;
+                var name = string.IsNullOrWhiteSpace(versionId)
+                    ? Lang.Text("Common.State.Unknown")
+                    : ModBedrockInstance.GetDisplayName(ModBedrockInstance.VersionsDirectory, versionId);
+                return Lang.Text("Main.Title.BedrockInstance", name);
+            }
+
+            default:
+            {
+                return "";
+            }
+        }
+    }
+
+    /// <summary>
+    ///     刷新次级页面的名称。
+    /// </summary>
+    public void PageNameRefresh(PageStackData type)
+    {
+        RefreshShell();
+    }
+
+    /// <summary>
+    ///     刷新次级页面的名称。
+    /// </summary>
+    public void PageNameRefresh()
+    {
+        PageNameRefresh(pageCurrent);
+    }
+
+    // 页面状态存储
+    /// <summary>
+    ///     当前的主页面。
+    /// </summary>
+    public PageStackData pageCurrent = PageType.Launch;
+
+    /// <summary>
+    ///     上一个主页面。
+    /// </summary>
+    public PageStackData pageLast = PageType.Launch;
+
+    /// <summary>
+    ///     当前的子页面。
+    /// </summary>
+    public PageSubType PageCurrentSub => ShellNavigation.Selected(pageCurrent.page);
+
+    /// <summary>
+    ///     上层页面的编号堆栈，用于返回。
+    /// </summary>
+    public List<PageStackData> pageStack = new();
+
+    public class PageStackData
+    {
+        /// <summary>
+        /// <list type="bullet">
+        ///   <item><description>CompDetail: (CompProject, ExpandedTitles, TargetVersion, TargetLoader, ResourceType)</description></item>
+        ///   <item><description>VersionSaves: SavePath</description></item>
+        /// </list>
+        /// </summary>
+        public (
+            ModComp.CompProject CompProject,
+            List<string> ExpandedTitles,
+            string TargetVersion,
+            ModComp.CompLoaderType TargetLoader,
+            ModComp.CompType ResourceType,
+            string SavePath
+        )? additional;
+
+        /// <summary>
+        ///     帮助详情页实例。仅在 <see cref="PageType.HelpDetail"/> 中使用。
+        /// </summary>
+        public HelpDocumentView? helpPage;
+
+        public PageType page;
+
+        public override bool Equals(object other)
+        {
+            if (other is null)
+                return false;
+            if (other is PageStackData)
+            {
+                var pageOther = (PageStackData)other;
+                if (page != pageOther.page)
+                    return false;
+                if (helpPage is not null || pageOther.helpPage is not null)
+                    return ReferenceEquals(helpPage, pageOther.helpPage);
+                if (additional is null) return pageOther.additional is null;
+
+                return pageOther.additional is not null && additional.Equals(pageOther.additional);
+            }
+
+            if (other is int o)
+            {
+                if ((int)page == o)
+                    return false;
+                return additional is null;
+            }
+
+            return false;
+        }
+
+        public static bool operator ==(PageStackData left, PageStackData right)
+        {
+            return EqualityComparer<PageStackData>.Default.Equals(left, right);
+        }
+
+        public static bool operator !=(PageStackData left, PageStackData right)
+        {
+            return !(left == right);
+        }
+
+        public static implicit operator PageStackData(PageType value)
+        {
+            return new PageStackData { page = value };
+        }
+
+        public static implicit operator PageType(PageStackData value)
+        {
+            return value.page;
+        }
+    }
+
+    public WorkspaceSidebar pageLeft;
+    public WorkspacePage pageRight;
+    private WorkspaceSidebar? skinLibraryLeft;
+    private SkinLibraryNavigation? skinLibraryHeader;
+    private SkinLibraryView? skinLibraryPage;
+    private CapeLibraryView? skinLibraryCapes;
+
+    // 引发实际页面切换的入口
+
+    internal void OpenLaunchSettings()
+    {
+        ModMain.frmSetupLeft ??= new SettingsNavigation();
+        ModMain.frmSetupLeft.pageID = PageSubType.SetupLaunch;
+        PageChange(PageType.Setup);
+    }
+
+    /// <summary>
+    ///     切换页面，并引起对应选择 UI 的改变。
+    /// </summary>
+    public void PageChange(PageStackData stack, PageSubType subType = PageSubType.Default)
+    {
+        if (string.IsNullOrEmpty(PageNameGet(stack)))
+        {
+            // 切换到主页面
+            PageChangeExit();
+            switch (stack.page)
+            {
+                case PageType.Download:
+                {
+                    if (ModMain.frmDownloadLeft is null)
+                        ModMain.frmDownloadLeft = new DownloadNavigation();
+                    foreach (var item in ModMain.frmDownloadLeft.PanItem.Children)
+                        if (item is NavigationEntry listItem &&
+                            ModBase.Val(listItem.Tag) == (double)subType)
+                        {
+                            listItem.Select(true);
+                            break;
+                        }
+
+                    break;
+                }
+                case PageType.Setup:
+                {
+                    if (ModMain.frmSetupLeft is null)
+                        ModMain.frmSetupLeft = new SettingsNavigation();
+                    foreach (var item in ModMain.frmSetupLeft.PanItem.Children)
+                        if (item is NavigationEntry listItem &&
+                            ModBase.Val(listItem.Tag) == (double)subType)
+                        {
+                            listItem.Select(true);
+                            break;
+                        }
+
+                    break;
+                }
+            }
+
+            PageChangeActual(stack, subType);
+        }
+        else
+        {
+            // 切换到次页面
+            switch (stack.page)
+            {
+                case PageType.InstanceSetup:
+                {
+                    if (ModMain.frmInstanceLeft is null)
+                        ModMain.frmInstanceLeft = new InstanceNavigation();
+                    foreach (var item in ModMain.frmInstanceLeft.PanItem.Children)
+                        if (item is NavigationEntry listItem &&
+                            ModBase.Val(listItem.Tag) == (double)subType)
+                        {
+                            listItem.Select(true);
+                            break;
+                        }
+
+                    break;
+                }
+                case PageType.BedrockInstance:
+                {
+                    if (ModMain.frmBedrockInstanceLeft is null)
+                        ModMain.frmBedrockInstanceLeft = new BedrockInstanceNavigation();
+                    foreach (var item in ModMain.frmBedrockInstanceLeft.PanItem.Children)
+                        if (item is NavigationEntry listItem &&
+                            ModBase.Val(listItem.Tag) == (double)subType)
+                        {
+                            listItem.Select(true);
+                            break;
+                        }
+
+                    break;
+                }
+                case PageType.VersionSaves:
+                {
+                    if (ModMain.frmInstanceSavesLeft is null)
+                        ModMain.frmInstanceSavesLeft = new SaveNavigation();
+                    foreach (var item in ModMain.frmInstanceSavesLeft.PanItem.Children)
+                        if (item is NavigationEntry listItem &&
+                            ModBase.Val(listItem.Tag) == (double)subType)
+                        {
+                            listItem.Select(true);
+                            break;
+                        }
+
+                    break;
+                }
+            }
+
+            PageChangeActual(stack, subType);
+        }
+    }
+
+    /// <summary>
+    ///     通过点击侧边栏导航改变页面。
+    /// </summary>
+    /// <summary>
+    ///     通过点击返回按钮或手动触发返回来改变页面。
+    /// </summary>
+    public void PageBack()
+    {
+        if (pageStack.Any())
+            PageChangeActual(pageStack[0], PageSubType.Default);
+        else
+            PageChange(PageType.Launch);
+    }
+
+    // 实际处理页面切换
+    /// <summary>
+    ///     切换现有页面的实际方法。
+    /// </summary>
+    private void PageChangeActual(PageStackData stack, PageSubType subType)
+    {
+        // Dock 点击没有指定皮肤或披风页。先解析当前标签，避免把重复点击当成切页。
+        if (stack.page == PageType.SkinLibrary && subType == PageSubType.Default)
+            subType = ShellNavigation.Selected(PageType.SkinLibrary);
+        if (pageCurrent == stack && (PageCurrentSub == subType || (int)subType == -1))
+            return;
+        if (PanMainRight.Child is ResourceDetailsView resource && ReferenceEquals(resource.Route, pageCurrent))
+            resource.RememberExpansion();
+        ModAnimation.AniBeginControl();
+        try
+        {
+            #region 子页面处理
+
+            var pageName = PageNameGet(stack);
+            if (string.IsNullOrEmpty(pageName))
+            {
+                // 即将切换到一个顶级页面
+                PageChangeExit();
+            }
+            // 即将切换到一个子页面
+            else if (pageStack.Any())
+            {
+                // 子页面 → 另一个子页面，更新
+                if (pageStack.Contains(stack))
+                    // 返回到更上层的子页面
+                    while (pageStack.Contains(stack))
+                        pageStack.RemoveAt(0);
+                else
+                    // 进入更深层的子页面
+                    pageStack.Insert(0, pageCurrent);
+            }
+            else
+            {
+                // 主页面 → 子页面，进入
+                pageStack.Insert(0, pageCurrent);
+            }
+
+            #endregion
+
+            #region 实际更改页面框架 UI
+
+            pageLast = pageCurrent;
+            pageCurrent = stack;
+            switch (stack.page)
+            {
+                case PageType.Launch:
+                case PageType.Bedrock:
+                {
+                    if (stack.page == PageType.Bedrock) SwitchEdition(true);
+                    ReturnToShellHome();
+                    break;
+                }
+                case PageType.LaunchLogs:
+                    PageChangeAnim(null, new InstanceLogsView(IsBedrockShell, true));
+                    break;
+                case PageType.HomeContent:
+                {
+                    PageChangeAnim(null, homeContent ??= new HomeContentView());
+                    break;
+                }
+                case PageType.BedrockLibrary:
+                {
+                    PageChangeAnim(bedrockManagementSidebar ??= new BedrockManagementSidebar(),
+                        bedrockManagement ??= new BedrockManagementView());
+                    break;
+                }
+                case PageType.Download: // 下载
+                    {
+                        ModMain.frmDownloadLeft ??= new DownloadNavigation();
+                        if (subType != PageSubType.Default)
+                            ModMain.frmDownloadLeft.pageID = subType;
+                        else
+                            subType = ModMain.frmDownloadLeft.pageID;
+                        // PageGet 方法会在未设置 SubType 时指定默认值，并建立相关页面的实例
+                        PageChangeAnim(ModMain.frmDownloadLeft, (FrameworkElement)ModMain.frmDownloadLeft.PageGet(subType));
+                        break;
+                    }
+                case PageType.Tools: // 工具
+                    {
+                        ModMain.frmToolsLeft ??= new ToolsNavigation();
+                        if (subType != PageSubType.Default)
+                            ModMain.frmToolsLeft.SelectPage(subType);
+                        else
+                            subType = ModMain.frmToolsLeft.pageID;
+                        PageChangeAnim(ModMain.frmToolsLeft, (FrameworkElement)ModMain.frmToolsLeft.PageGet(subType));
+                        break;
+                    }
+                case PageType.Setup: // 设置
+                    {
+                        ModMain.frmSetupLeft ??= new SettingsNavigation();
+                        subType = ModMain.frmSetupLeft.pageID;
+                        PageChangeAnim(ModMain.frmSetupLeft, (FrameworkElement)ModMain.frmSetupLeft.PageGet(subType));
+                        break;
+                    }
+                case PageType.GameLog:
+                    PageChangeAnim(null, new GameLogsView());
+                    break;
+                case PageType.Lan: // 联机大厅
+                    {
+                        multiplayerLobby ??= new MultiplayerLobbyView();
+                        multiplayerLobby.EnsureInitialEdition(BedrockMode);
+                        PageChangeAnim(null, multiplayerLobby);
+                        break;
+                    }
+                case PageType.InstanceSelect:
+                    PageChangeAnim(null, instanceLibrary ??= new InstanceLibraryView());
+                    break;
+                case PageType.TaskManager:
+                    PageChangeAnim(null, new DownloadTasksView());
+                    break;
+                case PageType.InstanceSetup: // 实例设置
+                    {
+                        ModMain.frmInstanceLeft ??= new InstanceNavigation();
+                        subType = ModMain.frmInstanceLeft.pageID;
+                        PageChangeAnim(ModMain.frmInstanceLeft, (FrameworkElement)ModMain.frmInstanceLeft.PageGet(subType));
+                        break;
+                    }
+                case PageType.BedrockInstanceSelect: // 基岩版实例选择
+                    {
+                        PageChangeAnim(null, bedrockLibrary ??= new BedrockLibraryView());
+                        break;
+                    }
+                case PageType.BedrockInstance: // 基岩版实例设置
+                    {
+                        ModMain.frmBedrockInstanceLeft ??= new BedrockInstanceNavigation();
+                        subType = ModMain.frmBedrockInstanceLeft.pageID;
+                        PageChangeAnim(ModMain.frmBedrockInstanceLeft,
+                            (FrameworkElement)ModMain.frmBedrockInstanceLeft.PageGet(subType));
+                        break;
+                    }
+                case PageType.CompDetail: // Mod 信息
+                    {
+                        PageChangeAnim(null, new ResourceDetailsView(stack));
+                        break;
+                    }
+                case PageType.HelpDetail: // 帮助详情
+                    {
+                        if (stack.helpPage is null)
+                            throw new InvalidOperationException("帮助详情页面未初始化");
+                        PageChangeAnim(new WorkspaceSidebar(), stack.helpPage);
+                        break;
+                    }
+                case PageType.SkinLibrary:
+                    {
+                        skinLibraryLeft ??= new WorkspaceSidebar();
+                        skinLibraryHeader ??= new SkinLibraryNavigation();
+                        if (subType is not (PageSubType.SkinLibrarySkins or PageSubType.SkinLibraryCapes))
+                            subType = skinLibraryHeader.SelectedPage;
+                        skinLibraryHeader.SelectPage(subType);
+                        var target = subType == PageSubType.SkinLibraryCapes
+                            ? (WorkspacePage)(skinLibraryCapes ??= new CapeLibraryView())
+                            : skinLibraryPage ??= new SkinLibraryView();
+                        PageChangeAnim(skinLibraryLeft, target);
+                        break;
+                    }
+
+                case PageType.VersionSaves: // 存档管理
+                    {
+                        if (ModMain.frmInstanceSavesLeft is null)
+                            ModMain.frmInstanceSavesLeft = new SaveNavigation();
+                        InstanceWorkspace.SaveDirectory = stack.additional.Value.SavePath;
+                        subType = ModMain.frmInstanceSavesLeft.pageID;
+                        PageChangeAnim(ModMain.frmInstanceSavesLeft,
+                            (FrameworkElement)ModMain.frmInstanceSavesLeft.PageGet(subType));
+                        break;
+                    }
+            }
+
+            #endregion
+
+            #region 设置为最新状态
+
+            BtnExtraDownload.ShowRefresh();
+            BtnExtraApril.ShowRefresh();
+
+            #endregion
+
+            ModBase.Log("[Control] 切换主要页面：" + ModBase.GetStringFromEnum(stack) + ", " + (int)subType);
+        }
+        catch (Exception ex)
+        {
+            ModBase.Log(
+                ex,
+                "切换主要页面失败（ID " + (int)pageCurrent.page + "）",
+                ModBase.LogLevel.Feedback,
+                userSummary: Lang.Text("Main.Error.OperationFailed"));
+        }
+        finally
+        {
+            ModAnimation.AniEndControl();
+        }
+    }
+
+    private int workspaceTransition;
+
+    private void ReturnToShellHome()
+    {
+        workspaceTransition++;
+        if (PanMainRight.Child is WorkspacePage previous)
+            previous.DetachFromWorkspace();
+        PanMainLeft.Child = PanMainRight.Child = null;
+        pageLeft = null;
+        pageRight = null;
+        RefreshShell();
+    }
+
+    internal void SwitchWorkspaceContent(WorkspacePage target)
+    {
+        if (ReferenceEquals(PanMainRight.Child, target) && target.PageState == WorkspacePhase.ContentStay &&
+            ReferenceEquals(pageRight, target)) return;
+        var sidebarPending = !ReferenceEquals(PanMainLeft.Child, pageLeft) || pageLeft?.Opacity == 0;
+        TransitionWorkspace(pageLeft, target, replaceSidebar: sidebarPending);
+    }
+
+    private void PageChangeAnim(FrameworkElement? targetLeft, FrameworkElement targetRight) =>
+        TransitionWorkspace((WorkspaceSidebar?)targetLeft, (WorkspacePage)targetRight, replaceSidebar: true);
+
+    private void TransitionWorkspace(WorkspaceSidebar? sidebar, WorkspacePage target, bool replaceSidebar)
+    {
+        var version = ++workspaceTransition;
+        if (replaceSidebar) pageLeft = sidebar;
+        pageRight = target;
+
+        // 等当前输入事件结束再换树，同一轮连点只挂载最后一页。
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            if (version != workspaceTransition) return;
+            ModAnimation.AniBeginControl();
+            try
+            {
+                (PanMainRight.Child as WorkspacePage)?.DetachFromWorkspace();
+                if (version != workspaceTransition) return;
+                if (replaceSidebar)
+                {
+                    PanMainLeft.Child = sidebar;
+                    PanMainLeft.Background = null;
+                    if (sidebar is not null) sidebar.Opacity = 0;
+                }
+                PanMainRight.Child = target;
+                PanMainRight.Background = null;
+                target.Opacity = 0;
+            }
+            finally
+            {
+                ModAnimation.AniEndControl();
+            }
+
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+            {
+                if (version != workspaceTransition) return;
+                if (replaceSidebar && sidebar is not null)
+                {
+                    sidebar.Opacity = 1;
+                    sidebar.TriggerShowAnimation();
+                }
+                target.Opacity = 1;
+                RefreshShell();
+                PlayShellPageEntrance();
+                target.PageOnEnter();
+                BtnExtraBack.ShowRefresh();
+            }));
+        }));
+    }
+
+    /// <summary>
+    ///     退出子界面。
+    /// </summary>
+    private void PageChangeExit()
+    {
+        pageStack.Clear();
+    }
+
+    // 左边栏改变
+    private void PanMainLeft_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!e.WidthChanged)
+            return;
+        RefreshShell();
+    }
+
+    #endregion
+
+    public void DragStop()
+    {
+        ModBase.RunInUi(() =>
+        {
+            if (Mouse.Captured is System.Windows.Controls.Primitives.Thumb { TemplatedParent: SymbioSlider } thumb)
+                thumb.CancelDrag();
+        });
+    }
+
+    #region 附加按钮
+
+    // 更新重启
+    private void BtnExtraUpdateRestart_Click(object sender, RoutedEventArgs e)
+    {
+        UpdateManager.UpdateRestart(true);
+    }
+
+    private bool BtnExtraUpdateRestart_ShowCheck()
+    {
+        return UpdateManager.isUpdateWaitingRestart;
+    }
+
+    // 音乐
+    private void BtnExtraMusic_Click(object sender, RoutedEventArgs e)
+    {
+        ModMusic.MusicControlPause();
+    }
+
+    private void BtnExtraMusic_RightClick(object sender, MouseButtonEventArgs e)
+    {
+        ModMusic.MusicControlNext();
+    }
+
+    // 任务管理
+    private long downloadRegistration;
+
+    internal void UpdateDownloadProgress(DownloadProgress progress)
+    {
+        BtnExtraDownload.Progress = progress.Value;
+        var state = !progress.HasTasks || progress.Value == 1d ? TaskbarItemProgressState.None
+            : progress.Value < 0.015d ? TaskbarItemProgressState.Indeterminate
+            : TaskbarItemProgressState.Normal;
+        if (state == TaskbarItemProgressState.Normal) TaskbarItemInfo.ProgressValue = progress.Value;
+        if (TaskbarItemInfo.ProgressState != state) TaskbarItemInfo.ProgressState = state;
+        BtnExtraDownload.ShowRefresh();
+        if (progress.Registration == downloadRegistration) return;
+        downloadRegistration = progress.Registration;
+        BtnExtraDownload.Pulse();
+    }
+
+    private void BtnExtraDownload_Click(object sender, RoutedEventArgs e)
+    {
+        PageChange(PageType.TaskManager);
+    }
+
+    private bool BtnExtraDownload_ShowCheck()
+    {
+
+        return pageCurrent != PageType.TaskManager && DownloadTasks.HasVisibleTasks();
+    }
+
+    // 投降
+    public void AprilGiveup()
+    {
+        if (ModMain.isAprilEnabled && !ModMain.isAprilGiveup)
+        {
+            HintService.Hint("=D", HintType.Success);
+            ModMain.isAprilGiveup = true;
+            shell!.AprilScaleTrans.ScaleX = 1d;
+            shell!.AprilScaleTrans.ScaleY = 1d;
+            BtnExtraApril.ShowRefresh();
+        }
+    }
+
+    private void BtnExtraApril_Click(object sender, RoutedEventArgs e)
+    {
+        AprilGiveup();
+    }
+
+    public bool BtnExtraApril_ShowCheck()
+    {
+        return ModMain.isAprilEnabled && !ModMain.isAprilGiveup && pageCurrent == PageType.Launch;
+    }
+
+    // 关闭 Minecraft
+    private void BtnExtraShutdown_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (ModLaunch.mcLaunchLoaderReal is not null)
+                ModLaunch.mcLaunchLoaderReal.Abort();
+            foreach (var Watcher in ModWatcher.mcWatcherList)
+                Watcher.Kill();
+            HintService.Hint(Lang.Text("Main.ShutdownMinecraft.Success"), HintType.Success);
+        }
+        catch (Exception ex)
+        {
+            ModBase.Log(
+                ex,
+                "强制关闭所有 Minecraft 失败",
+                ModBase.LogLevel.Feedback,
+                userSummary: Lang.Text("Main.Error.OperationFailed"));
+        }
+    }
+
+    public bool BtnExtraShutdown_ShowCheck()
+    {
+        return IsShellHome && ModWatcher.hasRunningMinecraft;
+    }
+
+    // 游戏日志
+    private void BtnExtraLog_Click(object sender, RoutedEventArgs e)
+    {
+        PageChange(PageType.GameLog);
+    }
+
+    public bool BtnExtraLog_ShowCheck()
+    {
+        return pageCurrent != PageType.GameLog && LiveGameLogs.Selected is not null;
+    }
+
+    /// <summary>
+    ///     返回顶部。
+    /// </summary>
+    public void BackToTop()
+    {
+        var realScroll = BtnExtraBack_GetRealChild();
+        if (realScroll is not null)
+            PCLLF.Wpf.Motion.SmoothScroll.ScrollBy(realScroll, -realScroll.VerticalOffset);
+        else
+            ModBase.Log(
+                "[UI] 无法返回顶部，未找到合适的 RealScroll",
+                ModBase.LogLevel.Hint,
+                userSummary: Lang.Text("Main.Error.ScrollToTopFailed"));
+    }
+
+    private void BtnExtraBack_Click(object sender, RoutedEventArgs e)
+    {
+        BackToTop();
+    }
+
+    private bool BtnExtraBack_ShowCheck()
+    {
+        var realScroll = BtnExtraBack_GetRealChild();
+        return realScroll is not null && realScroll.Visibility == Visibility.Visible &&
+               realScroll.VerticalOffset > Height + (BtnExtraBack.Show ? 0 : 700);
+    }
+
+    private System.Windows.Controls.ScrollViewer? BtnExtraBack_GetRealChild()
+    {
+        if (PanMainRight.Child is null || !(PanMainRight.Child is WorkspacePage))
+            return null;
+        return (PanMainRight.Child as WorkspacePage)?.PanScroll;
+    }
+
+    #endregion
+}
