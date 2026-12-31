@@ -11,3 +11,5 @@
 /mods/*/target/
 /mods/*/mod.wasm
 /patches/launcher-*.patch
+/tools/*/obj/
+/tools/*/bin/
