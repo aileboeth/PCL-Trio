@@ -127,7 +127,11 @@ def prepare(work):
         if done.returncode:
             raise RuntimeError(f"{arguments[0]} 失败: {done.stdout[-1500:]}")
     folder = work / "home" / "versions" / tag
-    return folder / "horizon-client", folder / ".local" / "horizon-client" / plan["minecraft"]
+    # 和我们的安装包一样放在自己的文件夹里：官方启动器管理的文件夹只能由它启动。
+    own = work / "client"
+    shutil.move(folder / ".local" / "horizon-client" / plan["minecraft"], work / "resources")
+    shutil.copytree(folder, own, ignore=shutil.ignore_patterns(".*", "tools"))
+    return own / "horizon-client", work / "resources"
 
 
 def play(version, work, out, result):
