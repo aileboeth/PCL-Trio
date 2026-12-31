@@ -1,0 +1,21 @@
+id = "trio_video_memory"
+name = "PCL Trio: full video memory"
+version = "1.0.0"
+authors = ["aileboeth"]
+license = "LGPL-3.0"
+api = "0.2"
+side = "client"
+description = "Keeps the game running when the graphics card is out of memory: skips frames instead of crashing."
+homepage = "https://github.com/aileboeth/PCL-Trio"
+
+[native]
+game = "26.4.1"
+horizon = "0342a42bd8279d6d5ba4b06ef6f3271b797f5667"
+mixins = "4b21053b491513f3991272cca1898e39889de06c"
+
+[[native.mixin]]
+id = "render"
+target = "horizon_client_render::gfx::Renderer::render"
+kind = "HEAD"
+helper = "src/mixin/render.rs"
+bindings = [{ name = "renderer", ty = "&mut Renderer", value = "&mut *self" }]
