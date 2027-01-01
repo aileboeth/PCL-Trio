@@ -18,6 +18,8 @@ import time
 import urllib.request
 import zipfile
 
+import mods_zh
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 VERSIONS = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 
@@ -85,6 +87,7 @@ def main():
         package = fetch(url, work / "packages" / mod["file"], mod["sha256"], "sha256")
         with zipfile.ZipFile(package) as packed:
             packed.extractall(mods / mod["id"])
+        mods_zh.apply(mods / mod["id"])
     for own in sorted((ROOT / "mods-native").glob("*/horizon-mod.toml")):
         shutil.copytree(own.parent, mods / own.parent.name)
     print("模组:", ", ".join(sorted(p.name for p in mods.iterdir())))

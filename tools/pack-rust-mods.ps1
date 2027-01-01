@@ -32,6 +32,8 @@ Licence: Horizon is LGPL-3.0-or-later, see LICENSE and LICENSES. Every mod keeps
 Source: Horizon at commit $($made.horizon) (official build $($made.base))
         the complete source and licence of each mod: horizon-native-mods
         how it was built: .github/workflows/rust-mods.yml in https://github.com/aileboeth/PCL-Trio (tag rust-$Build)
+Changed by PCL Trio: tweakeroo_port, tweakermore and minihud show the original mods' Chinese texts
+        (mods-zh and tools/mods_zh.py in the repository above)
 Mods:
 $list
 "@

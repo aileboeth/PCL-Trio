@@ -9,6 +9,8 @@ on:
       - tools/build-native.py
       - tools/rust-mods.json
       - mods-native/**
+      - mods-zh/**
+      - tools/mods_zh.py
 
 permissions:
   contents: read
