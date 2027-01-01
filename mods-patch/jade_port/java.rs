@@ -66,6 +66,38 @@ pub fn receive(channel: &str, data: &[u8]) -> bool {
     })
 }
 
+/// A registry's entry by the game's own number.
+fn name(host: &dyn Host, registry: &str, id: i32) -> Option<String> {
+    let entries = host.registry_entries(registry)?;
+    let registry = Identifier::parse(registry).ok()?;
+    let found = entries.iter().find(|e| host.registry_protocol_id(&registry, e) == Some(id))?;
+    Some(found.to_string())
+}
+
+/// What Java's client knows of an entity by itself, in the place of the saved data a Horizon server sends along.
+pub fn view(host: &dyn ClientHost, native: &dyn Native, e: &EntityAcc) -> Option<Tag> {
+    if !SESSION.with_borrow(Option::is_some) {
+        return None;
+    }
+    let item = |s: Option<ItemStack>| Some(Tag::compound([("Item", Tag::Compound(s?.to_saved_nbt(host)?))]));
+    match e.path() {
+        "item" => item(host.client_item_entity_stack(e.entity)),
+        "item_frame" | "glow_item_frame" => item(native.known(e.entity.id()).item),
+        "painting" => Some(Tag::compound([("variant", Tag::String(native.known(e.entity.id()).painting?.as_str().into()))])),
+        "villager" | "zombie_villager" => {
+            let [kind, profession, level] = crate::seen::villager_of(e.entity.id() as i32)?;
+            let text = |registry: &str, id: i32| Some(Tag::String(name(host, registry, id)?.as_str().into()));
+            let data = Tag::compound([
+                ("type", text("minecraft:villager_type", kind)?),
+                ("profession", text("minecraft:villager_profession", profession)?),
+                ("level", Tag::Int(level)),
+            ]);
+            Some(Tag::compound([("VillagerData", data)]))
+        }
+        _ => None,
+    }
+}
+
 /// Only what the server has a data provider for is asked and waited for.
 pub fn known(block: bool, wanted: Vec<&'static str>) -> Vec<&'static str> {
     SESSION.with_borrow(|s| match s {
@@ -408,9 +440,9 @@ impl Read<'_> {
             .collect::<Option<Vec<_>>>()?;
         let capacity = self.r.long()?;
         let (id, amount) = fluids.first().copied().unwrap_or((0, 0));
-        let fluid = ["empty", "flowing_water", "water", "flowing_lava", "lava"].get(usize::try_from(id).ok()?)?;
+        let fluid = name(self.host, "minecraft:fluid", id)?;
         Some(Tag::compound([
-            ("fluid", Tag::String(format!("minecraft:{fluid}").as_str().into())),
+            ("fluid", Tag::String(fluid.as_str().into())),
             ("amount", Tag::Long(amount)),
             ("capacity", Tag::Long(capacity)),
         ]))
@@ -437,19 +469,15 @@ impl Read<'_> {
 
     /// `StatusEffectsProvider.Effect`.
     fn effects(&mut self) -> Option<Tag> {
-        let registry = "minecraft:mob_effect";
-        let names = self.host.registry_entries(registry).unwrap_or_default();
-        let registry = Identifier::parse(registry).ok()?;
         let n = self.r.varint()?;
         let mut out = Vec::new();
         for _ in 0..n {
             let id = self.link.id(self.version, Kind::Effect, self.r.varint()?);
             let (amplifier, duration, ambient) = self.effect_details(0)?;
             let (update, add) = (self.r.long()?, self.r.long()?);
-            let name = id.and_then(|id| names.iter().find(|n| self.host.registry_protocol_id(&registry, n) == Some(id)));
-            let Some(name) = name else { continue };
+            let Some(name) = id.and_then(|id| name(self.host, "minecraft:mob_effect", id)) else { continue };
             out.push(Tag::compound([
-                ("id", Tag::String(name.to_string().as_str().into())),
+                ("id", Tag::String(name.as_str().into())),
                 ("duration", Tag::Int(duration)),
                 ("amplifier", Tag::Int(amplifier)),
                 ("ambient", Tag::Byte(ambient as i8)),
