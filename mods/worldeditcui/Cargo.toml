@@ -1,0 +1,15 @@
+[package]
+name = "worldeditcui"
+version = "26.3.1"
+edition = "2024"
+publish = false
+license = "EPL-2.0"
+description = "Port of WorldEditCUI by the WorldEditCUI team."
+
+[dependencies]
+horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
+
+[package.metadata.horizon]
+sdk = "0342a42bd8279d6d5ba4b06ef6f3271b797f5667"
+
+[workspace]

@@ -1,0 +1,15 @@
+id = "worldeditcui"
+name = "WorldEdit CUI"
+version = "26.3.1"
+description = "Shows the region you selected with WorldEdit."
+authors = ["WorldEditCUI team and contributors", "aileboeth (port)"]
+credits = "Port of WorldEditCUI (EPL-2.0, EngineHub), for PCL Trio."
+homepage = "https://github.com/EngineHub/WorldEditCUI"
+license = "EPL-2.0"
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
+
+[wasm]
+sha512 = "2e7f8fe4a01a05769504d27a706900347df89cf863c921058b841ea9800a31e2dec629f9c5d98964274d5d056601901e8ad071fa71cf0c89c93abc416cedd657"
+toolchain = "1.99.1 58cf8f9c35b355199727627d07ae34a4e2846d67"
