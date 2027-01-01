@@ -90,9 +90,11 @@ def run(server, console):
                 c("close"); time.sleep(.6)
         if "zoomify_port" in built_in:
             c("look 0 0"); time.sleep(.6); shot("5-before-zoom"); c("key c down"); time.sleep(1.8); shot("5-zoom"); c("release"); time.sleep(.8)
-        start = json.dumps(c("state")["player"])
-        [(c(f"key {k} down"), time.sleep(1), c("release"), time.sleep(.3)) for k in "ws"]
-        check("the player moves", json.dumps(c("state")["player"]) != start)
+        # Each way on its own: one may be blocked by a wall, and there and back can end where it began.
+        seen = [json.dumps(c("state")["player"])]
+        for k in "wsad":
+            c(f"key {k} down"); time.sleep(.7); c("release"); time.sleep(.3); seen.append(json.dumps(c("state")["player"]))
+        check("the player moves", len(set(seen)) > 1, f"{len(set(seen))} places, screen {screen()}")
         check("the game still runs", process.poll() is None)
         (base / "state.json").write_text(json.dumps(c("state"), indent=1))
     except Exception as error:
