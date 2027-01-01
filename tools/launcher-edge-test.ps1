@@ -118,7 +118,9 @@ try {
             [void](Invoke-Button RustButton); Start-Sleep 1
             $g = Get-Game | Select-Object -First 1; Stop-Process -Id $g.ProcessId -Force; Start-Sleep 2; Save-Picture 'killed'
             Assert-That 'a crash is reported' ([bool](Find-Element Name 'Rust 版异常退出'))
-            [void](Invoke-Button '关闭' Name); Start-Sleep 1
+            # A notification may be open too, and its button has the same name: press the one that is directly in the window.
+            foreach ($e in $A::FromHandle($app.MainWindowHandle).FindAll($S::Children, (New-Object Windows.Automation.PropertyCondition ($A::NameProperty), '关闭'))) { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+            Start-Sleep 1; Assert-That 'the crash message can be closed' (-not (Find-Element Name 'Rust 版异常退出'))
             Assert-That 'after a crash it can be started again' ((Get-Label LaunchButtonText) -eq '启动 Rust 版') (Get-Label LaunchButtonText)
             [void](Invoke-Button LaunchButton); foreach ($i in 1..80) { if ((Get-Label LaunchButtonText) -eq '正在运行') { break }; Start-Sleep -Milliseconds 250 }
             Start-Sleep 2; $p = Get-Process -Id (Get-Game | Select-Object -First 1).ProcessId; [void]$p.CloseMainWindow(); [void]$p.WaitForExit(10000); Start-Sleep 1
