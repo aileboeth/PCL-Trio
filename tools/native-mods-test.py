@@ -1,5 +1,6 @@
 """Uses a Rust edition with native mods (pack-rust-mods.ps1), in a single-player world or on a local Java 26.3 server.
-   python native-mods-test.py single|server CLIENT_FOLDER OUTDIR [CONFIG_FOLDER]
+   python native-mods-test.py single|server CLIENT_FOLDER OUTDIR [CONFIG_FOLDER [WASM_FOLDER [MAP_KEY]]]
+WASM_FOLDER holds .hmod files to load too; MAP_KEY puts the world map on another key, as the launcher's user has it.
 CLIENT_FOLDER is an installed copy with its resources (rust-versions-test.ps1 -KeepInstalled makes one)."""
 import argparse, contextlib, json, os, shutil, subprocess, sys, time
 from pathlib import Path
@@ -9,7 +10,7 @@ os.environ["JAVA_HOME"] = r"D:\JDK\jdk25"
 sys.path.insert(0, str(ROOT / "horizon/tools"))
 import lab, perf_bench as b
 
-where, client, out = sys.argv[1], Path(sys.argv[2]).resolve(), Path(sys.argv[3])
+where, client, out = sys.argv[1], Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve()
 out.mkdir(parents=True, exist_ok=True)
 base = ROOT / f"run/native-mods-{where}"; home = base / "home"
 shutil.rmtree(home, ignore_errors=True); home.mkdir(parents=True)
@@ -19,6 +20,19 @@ shutil.rmtree(home, ignore_errors=True); home.mkdir(parents=True)
 print("mods:", *[m["id"] for m in json.loads((client / "native-mods.json").read_text("utf-8"))["mods"]])
 if len(sys.argv) > 4:  # another version's config folder, to see that its settings are understood
     shutil.copytree(sys.argv[4], home / "config")
+wasm = sorted(Path(sys.argv[5]).glob("*.hmod")) if len(sys.argv) > 5 else []
+map_key = sys.argv[6] if len(sys.argv) > 6 else "m"
+switches = [f"mod.{m.stem}:true" for m in wasm]
+switches.append("key.jade_port.config:key.keyboard.j")  # the control socket has no keypad keys
+if map_key != "m":
+    switches.append(f"key.minimap_worldmap_waypoints_reworked.world_map:key.keyboard.{map_key}")
+if wasm:
+    (home / "horizon-mods").mkdir()
+    for m in wasm: shutil.copy(m, home / "horizon-mods")
+    scroller = home / "horizon-mods/.horizon-mod-data/item_scroller"; scroller.mkdir(parents=True)
+    (scroller / "gameplay_shortcuts").write_text("true")  # starts off
+(home / "horizon-mods.txt").write_text("".join(f"{s}\n" for s in switches))
+built_in = {m["id"] for m in json.loads((client / "native-mods.json").read_text("utf-8"))["mods"]}
 fails = 0
 
 
@@ -59,7 +73,7 @@ def run(server, console):
                      "give @a minecraft:cobblestone 7"):
             console(c, line)
         time.sleep(1); shot("1-world")
-        press("m"); check("the world map opens", screen() == "mod", screen()); shot("2-map"); c("close"); time.sleep(.6)
+        press(map_key); check("the world map opens", screen() == "mod", screen()); shot("2-map"); c("close"); time.sleep(.6)
         # Each of masa's mods opens its settings with its own key and C.
         for name, key in (("minihud", "h"), ("tweakeroo", "x"), ("inventory-profiles", "r"), ("litematica", "m")):
             c(f"key {key} down"); time.sleep(.1); c("key c down"); time.sleep(.1); c("key c up"); c(f"key {key} up"); time.sleep(1)
@@ -68,6 +82,14 @@ def run(server, console):
                 if screen() == "playing": break
                 c("close"); time.sleep(.6)
         c("open-inventory"); time.sleep(1.2); shot("3-inventory"); c("close"); time.sleep(.5)
+        if "jade_port" in built_in:
+            c("look 0 70"); time.sleep(1.5); shot("4-jade")
+            press("j"); check("jade: its settings open", screen() == "mod", screen()); shot("4-jade-settings")
+            for _ in range(3):
+                if screen() == "playing": break
+                c("close"); time.sleep(.6)
+        if "zoomify_port" in built_in:
+            c("look 0 0"); time.sleep(.6); shot("5-before-zoom"); c("key c down"); time.sleep(1.8); shot("5-zoom"); c("release"); time.sleep(.8)
         start = json.dumps(c("state")["player"])
         [(c(f"key {k} down"), time.sleep(1), c("release"), time.sleep(.3)) for k in "ws"]
         check("the player moves", json.dumps(c("state")["player"]) != start)
@@ -98,6 +120,9 @@ log = home / "logs/latest.log"
 lines = log.read_text("utf-8", errors="replace").splitlines() if log.exists() else []
 for line in lines:
     if "mod" in line.lower() or "adapter" in line.lower() or "26.3" in line: print("      |", line[:230])
+if wasm:
+    loaded = next((l for l in lines if "wasm mods loaded" in l), "")
+    check(f"all {len(wasm)} wasm mods load", f"loaded ({len(wasm)})" in loaded, loaded[-150:])
 bad = [l for l in lines if ("panicked" in l or "refused" in l or "ERROR" in l) and "wgpu" not in l]
 check("no errors in the log", not bad, bad[:3])
 print("failed checks:", fails); sys.exit(fails)

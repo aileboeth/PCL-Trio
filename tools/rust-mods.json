@@ -19,7 +19,6 @@
     {"id": "zoomify_port", "version": "2.17.2-horizon.2", "file": "zoomify_port-2.17.2-horizon.2.hmod", "sha256": "3db4caf1aa1acb8fcdf3acd145d4eb93668b7a378093e3d8cc359c4d311b8dd9"},
     {"id": "controlling", "version": "26.3.4-h1", "file": "controlling-26.3.4-h1.hmod", "sha256": "347d4dd79d90953adf7562ff2d75c7b52b7199fd02d17d977524d48e38166d81"},
     {"id": "tweakermore", "version": "3.34.0-h3", "file": "tweakermore-3.34.0-h3.hmod", "sha256": "f519e32ab98a0c4185edc8cf80444ad1e8c1250263d985d61eb7c4c2053e9e63"},
-    {"id": "modmenu_unofficial", "version": "1.0.0", "file": "modmenu_unofficial-1.0.0.hmod", "sha256": "2f028638503f062be92229156f2eaaadf12198aaad8a42d42b963b01cde69473"},
     {"id": "tweakeroo_port", "version": "0.30.2-h3", "file": "tweakeroo_port-0.30.2-h3.hmod", "sha256": "7b50aa015cf2405dbd51a9033e21a9b07f76155a49265a0da0b4d120c73e4a11"},
     {"id": "minimap_worldmap_waypoints_reworked", "version": "0.9.2", "file": "minimap_worldmap_waypoints_reworked-0.9.2.hmod", "sha256": "3532bc541b2ada153c4cf9120f89055ac3235d9d83ef44bbe475e58184ac3139"}
   ]
