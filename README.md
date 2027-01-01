@@ -34,9 +34,9 @@
 | 版本 | 内容 |
 | --- | --- |
 | 26.3 | 自己修改的 Horizon，包含假人和生电规则 |
-| 26.4.1 | 官方 Horizon，编入投影（Litematica）、投影打印机、MiniHUD、Tweakeroo、Inventory Profiles Next 和小地图；也能进 26.3 的服务器 |
+| 26.4.1 | 官方 Horizon，编入投影（Litematica）、投影打印机、MiniHUD、Tweakeroo、TweakerMore、Inventory Profiles Next、Jade、Zoomify、Controlling 和小地图；也能进 26.3 的服务器 |
 
-26.4.1 由 GitHub Actions 编译（`.github/workflows/rust-mods.yml`），模组版本在 `tools/rust-mods.json`；各模组的源码和许可证在安装包的 `horizon-native-mods` 里。
+26.4.1 由 GitHub Actions 编译（`.github/workflows/rust-mods.yml`），模组版本在 `tools/rust-mods.json`，Tweakeroo、TweakerMore 和 MiniHUD 的中文由 `mods-zh/` 补上；各模组的源码和许可证在安装包的 `horizon-native-mods` 里。
 
 ## 限制
 

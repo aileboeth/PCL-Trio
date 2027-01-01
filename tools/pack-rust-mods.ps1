@@ -28,7 +28,9 @@ PCL Trio - Rust edition $Build (Minecraft $($lock.minecraft.version))
 This is Horizon (https://github.com/horizon-rust/horizon) with native mods compiled in. It is not an official Horizon
 build: please don't report problems with it there.
 
-Licence: Horizon is LGPL-3.0-or-later, see LICENSE and LICENSES. Every mod keeps its own licence (LGPL, AGPL, GPL or CC0).
+Licence: Horizon is LGPL-3.0-or-later, see LICENSE and LICENSES. Every mod keeps its own licence, see its folder in horizon-native-mods.
+Jade (mod_jade_port.dll, by Snownee, port by ItsTheLemon) is CC BY-NC-SA 4.0: not for commercial use. To pass this
+        package on commercially, leave that mod out.
 Source: Horizon at commit $($made.horizon) (official build $($made.base))
         the complete source and licence of each mod: horizon-native-mods
         how it was built: .github/workflows/rust-mods.yml in https://github.com/aileboeth/PCL-Trio (tag rust-$Build)
