@@ -1,0 +1,15 @@
+id = "pickupnotifications"
+name = "Pickup Notifications"
+version = "3.0.1"
+description = "Shows notifications when you pick up items and experience."
+authors = ["Roundaround", "aileboeth (port)"]
+credits = "Port of Pickup Notifications by Roundaround (MIT), for PCL Trio."
+homepage = "https://github.com/Roundaround/mc-fabric-pickup-notifications"
+license = "MIT"
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
+
+[wasm]
+sha512 = "c19e3ac0dd7b29fc5884bc821b696dec6ff40ba6f673890353bf4f4083a23c962fc3842703c188d52e5c4c3d97edc36296e62737de8d9101c2c71320c5f9d8d3"
+toolchain = "1.99.1 58cf8f9c35b355199727627d07ae34a4e2846d67"

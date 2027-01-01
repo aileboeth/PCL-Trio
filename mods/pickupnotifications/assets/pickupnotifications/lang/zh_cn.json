@@ -1,0 +1,22 @@
+{
+    "pickupnotifications.modEnabled.label":  "启用模组",
+    "pickupnotifications.trackExperience.label":  "显示捡到的经验",
+    "pickupnotifications.guiAlignment.label":  "显示位置",
+    "pickupnotifications.guiOffsetX.label":  "水平偏移",
+    "pickupnotifications.guiOffsetY.label":  "垂直偏移",
+    "pickupnotifications.guiScale.label":  "大小",
+    "pickupnotifications.maxNotifications.label":  "同时最多显示几条",
+    "pickupnotifications.iconAlignment.label":  "物品图标的位置",
+    "pickupnotifications.showUniqueInfo.label":  "显示自定义名称、稀有度和附魔光效",
+    "pickupnotifications.renderBackground.label":  "显示背景",
+    "pickupnotifications.backgroundOpacity.label":  "背景不透明度",
+    "pickupnotifications.renderShadow.label":  "文字阴影",
+    "pickupnotifications.iconAlignment.outside":  "外侧",
+    "pickupnotifications.iconAlignment.inside":  "内侧",
+    "pickupnotifications.iconAlignment.left":  "左边",
+    "pickupnotifications.iconAlignment.right":  "右边",
+    "pickupnotifications.corner.top_left":  "左上角",
+    "pickupnotifications.corner.top_right":  "右上角",
+    "pickupnotifications.corner.bottom_left":  "左下角",
+    "pickupnotifications.corner.bottom_right":  "右下角"
+}
