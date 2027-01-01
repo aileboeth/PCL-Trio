@@ -11,6 +11,8 @@ on:
       - mods-native/**
       - mods-zh/**
       - tools/mods_zh.py
+      - mods-patch/**
+      - tools/mods_patch.py
 
 permissions:
   contents: read

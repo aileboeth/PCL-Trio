@@ -18,6 +18,7 @@ import time
 import urllib.request
 import zipfile
 
+import mods_patch
 import mods_zh
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -88,6 +89,7 @@ def main():
         with zipfile.ZipFile(package) as packed:
             packed.extractall(mods / mod["id"])
         mods_zh.apply(mods / mod["id"])
+        mods_patch.apply(mods / mod["id"])
     for own in sorted((ROOT / "mods-native").glob("*/horizon-mod.toml")):
         shutil.copytree(own.parent, mods / own.parent.name)
     print("模组:", ", ".join(sorted(p.name for p in mods.iterdir())))
