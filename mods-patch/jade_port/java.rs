@@ -124,16 +124,23 @@ fn welcome(host: &dyn ClientHost, link: &dyn Link, data: &[u8]) {
         log::warn!("The server's handshake cannot be read ({} bytes)", data.len());
         return;
     };
-    // Jade's list of shearable blocks always ends with the tripwire, which tells the release the ids are from.
+    // The numbers are the server's own, whatever a ViaVersion in between makes of the game's packets. Jade's list of
+    // shearable blocks ends with the tripwire, which tells the release; a Fabric server sends it empty, and then the
+    // release the connection speaks is the best there is.
     let names: Vec<String> = host.block_keys().iter().map(|k| k.id(host)).collect();
     let name = |version: usize, id: i32| {
         let id = link.id(version, Kind::Block, id)?;
         names.get(usize::try_from(id).ok()?).cloned()
     };
-    let last = hello.shearable.last().copied().unwrap_or(-1);
-    let Some(version) = (0..link.versions()).find(|v| name(*v, last).as_deref() == Some("minecraft:tripwire")) else {
-        log::warn!("The server's Jade numbers its blocks in a way this game does not know: it is not used");
-        return;
+    let version = match hello.shearable.last() {
+        None => 0,
+        Some(last) => {
+            let found = (0..link.versions()).find(|v| name(*v, *last).as_deref() == Some("minecraft:tripwire"));
+            if found.is_none() {
+                log::warn!("The server's Jade numbers its blocks in a way this game does not know; its items may be wrong");
+            }
+            found.unwrap_or(0)
+        }
     };
     let shearable: Vec<String> = hello.shearable.iter().filter_map(|id| name(version, *id)).collect();
     log::info!(
@@ -493,6 +500,15 @@ mod tests {
         assert_eq!(mc.get("item_storage.normal_amount").and_then(J::i32), Some(9));
         assert_eq!(mc.get("harvest_tool.creative").and_then(J::bool), Some(true));
         assert!(handshake(&b[..b.len() - 3]).is_none());
+    }
+
+    /// As Jade 26.3.5 on a Fabric 26.3 server sent it.
+    #[test]
+    fn a_real_servers_handshake_is_read() {
+        let h = handshake(include_bytes!("java_handshake.bin")).unwrap();
+        assert!(h.shearable.is_empty());
+        assert_eq!((h.blocks.len(), h.entities.len()), (16, 15));
+        assert_eq!(h.blocks[0], "minecraft:item_storage");
     }
 
     #[test]

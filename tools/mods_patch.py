@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parent.parent / "mods-patch"
 def jade(src):
     here = HERE / "jade_port"
     shutil.copy(here / "java.rs", src / "java.rs")
+    shutil.copy(here / "java_handshake.bin", src / "java_handshake.bin")
     swap(src / "lib.rs",
          ("mod harvest;\n", "mod harvest;\npub mod java;\n", 1),
          ("        let hello = Compound::from([(\"version\".into(), Tag::String(net::PROTOCOL.into()))]);\n",
