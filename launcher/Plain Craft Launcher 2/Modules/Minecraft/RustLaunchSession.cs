@@ -34,7 +34,7 @@ internal sealed record RustInstallation(string? Client, string? Resources, strin
     public string Logs => Path.Combine(GameDir, "logs");
     public string CrashReports => Path.Combine(GameDir, "crash-reports");
     public string Saves => Path.Combine(GameDir, "saves");
-    public string Mods => Path.Combine(GameDir, "horizon-mods");
+    public string Mods => Path.Combine(GameDir, RustMods.Folder);
 }
 
 /// <summary>
@@ -317,6 +317,7 @@ internal static class RustLaunchSession
             }
             var installation = Resolve();
             BringSettings(installation.GameDir, Settings.Version);
+            EnableNewMods(installation.GameDir);
             Run(installation, Settings, source);
         }, "Rust Launch");
     }
@@ -370,6 +371,19 @@ internal static class RustLaunchSession
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             ModBase.Log(ex, "[Rust] 带来设置失败，使用默认设置", ModBase.LogLevel.Debug);
+        }
+    }
+
+    private static void EnableNewMods(string gameDir)
+    {
+        try
+        {
+            var added = RustMods.EnableNew(gameDir);
+            if (added.Count > 0) ModBase.Log($"[Rust] 已打开新放进来的模组：{string.Join("、", added)}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ModBase.Log(ex, "[Rust] 没能打开新放进来的模组", ModBase.LogLevel.Debug);
         }
     }
 
