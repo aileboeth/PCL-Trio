@@ -44,8 +44,10 @@ try:
     p = subprocess.Popen([str(client / "horizon-client.exe"), "--resources", str(client / "resources"), "--control-socket", str(sock), "--no-pause", "--game-dir", str(home), "--home", str(home), "--width", "1000", "--height", "620"], cwd=home, env=lab.game_env(HORIZON_HOME=home), stdout=open(HERE / "client.txt", "w"), stderr=subprocess.STDOUT); c = b.Control(sock)
     end = time.time() + 120
     while time.time() < end and not any("Done (" in l for l in lines): time.sleep(.3)
+    time.sleep(3)  # it says Done before its mods have
     b.poll(c, lambda s: s.get("screen") == "title", 120); tap = subprocess.Popen([sys.executable, str(ROOT / "tools/packet-tap.py"), "25597", "25598", "jade:", str(out / "packets")], stdout=subprocess.PIPE); tap.stdout.readline(); c("connect 127.0.0.1:25597 Tester"); b.wait_loaded(c, lambda q: True, 60, 30); time.sleep(1)
     for line in ("op Tester", "gamemode creative Tester", "time set noon", "kill @e[type=!player]", "gamerule spawn_mobs false", "difficulty normal", "item replace entity Tester enderchest.0 with minecraft:netherite_ingot 3", "forceload add -60 0 90 8", "fill -60 -60 0 90 -57 8 air"): run(line)
+    run(f"setblock {44 + 4 * list(MOBS).index('painting')} -60 5 minecraft:stone")
     time.sleep(.5); places = {}
     for i, (n, what) in enumerate(BLOCKS.items()): x = -50 + 4 * i; places[n] = (x, -59.6); run(f"setblock {x} -60 4 minecraft:{what}")
     for i, (n, what) in enumerate(MOBS.items()): x = 44 + 4 * i; places[n] = (x, -59.5 if n not in ("zombie", "villager", "curing") else -58.8); run(f"execute positioned {x + .5} -60 4.5 run summon minecraft:{what}")

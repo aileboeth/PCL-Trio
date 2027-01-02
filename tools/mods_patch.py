@@ -45,6 +45,7 @@ def jade(src):
           "    let unseen = matches!(id.as_str(), \"minecraft:comparator\" | \"minecraft:calibrated_sculk_sensor\" | \"minecraft:decorated_pot\");\n"
           "    let be_kind = kind.unwrap_or_else(|| if unseen { id.clone() } else { String::new() });\n"
           "    BlockAcc { at, state, id, be, be_kind }\n", 1),
+         ("        self.be.is_some() && self.be_kind.strip_prefix(", "        self.be_kind.strip_prefix(", 1),
          ("    fn clone_item(&self) -> Option<ItemStack>;\n",
           "    fn clone_item(&self) -> Option<ItemStack>;\n    /// What the client itself holds of an entity.\n    fn known(&self, id: u32) -> crate::seen::Known;\n", 1))
     # 客户端自己就知道的实体信息：村民职业、展示框里的物品、画。
@@ -170,6 +171,7 @@ def inventory_profiles(src):
           "    let up = |key: &i32| NAMES.with_borrow(|n| n.iter().find(|(k, _)| k == key).is_some_and(|(_, name)| mc::host(|h| !h.is_key_down(name)) == Some(true)));\n"
           "    held.into_iter().filter(up).collect()\n}\npub fn forget_all() {\n", 1))
     swap(src / "lib.rs",
+         ("        let key = input::named(event.key);\n", "        let key = input::named(event.key);\n        input::learn(key, event.key);\n", 1),
          ("fn tick() {\n",
           "/// Lets go of the keys that came up while another window had the focus.\nfn release_lost() {\n    for key in input::lost() {\n        on_key(key, input::RELEASE);\n    }\n}\n\nfn tick() {\n", 1),
          ("    sync_screen();\n    if editor::is_open() {\n        editor::tick();\n",
@@ -177,6 +179,8 @@ def inventory_profiles(src):
          ("    let key = input::named(name);\n    HEARD.set(Some((key, i32::from(pressed))));\n    mc::scope(host, || on_key(key, i32::from(pressed)))\n",
           "    let key = input::named(name);\n    input::learn(key, name);\n    HEARD.set(Some((key, i32::from(pressed))));\n"
           "    mc::scope(host, || {\n        release_lost();\n        on_key(key, i32::from(pressed))\n    })\n", 1),
+         ("            mc::scope(host, || on_key(key, i32::from(pressed)));\n",
+          "            mc::scope(host, || {\n                release_lost();\n                on_key(key, i32::from(pressed))\n            });\n", 1),
          ("        let (button, open) = (input::mouse_code(glfw), editor::is_open());\n",
           "        release_lost();\n        let (button, open) = (input::mouse_code(glfw), editor::is_open());\n"
           "        let name = [\"left\", \"right\", \"middle\"].get(glfw as usize).map_or_else(|| (glfw + 1).to_string(), |n| n.to_string());\n"
