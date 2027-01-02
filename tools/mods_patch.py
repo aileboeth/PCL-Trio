@@ -5,8 +5,10 @@
 Jade：让它在 Java 服务器上也能拿到服务端数据（箱子内容、熔炉进度等），和原版 Jade 的服务端直接通信。
 投影、Tweakeroo、MiniHUD、TweakerMore、一键整理：切出窗口时按着的键，回来后不再卡住。
 """
+import re
 import shutil
 import sys
+import tomllib
 from pathlib import Path
 
 from mods_zh import swap
@@ -191,11 +193,80 @@ PATCHES = {"jade_port": jade, "litematica": litematica, "tweakeroo_port": tweake
            "tweakermore": tweakermore, "inventoryprofilesnext": inventory_profiles}
 
 
+# 在 horizon-mods.txt 里关掉（mod.<id>:false）的原生模组，引擎只停它的钩子，混入照样执行：
+# 例如关掉 Controlling 后，按键页会变成空白。给每个混入加上开关，关掉就和没装一样。
+def parameters(text):
+    """函数的参数，按最外层的逗号分开：[(名字, 类型)]。"""
+    parts, depth, start = [], 0, 0
+    text = text.replace("->", "→")
+    for i, c in enumerate(text + ","):
+        depth += (c in "(<[") - (c in ")>]")
+        if c == "," and depth == 0:
+            if text[start:i].strip():
+                name, kind = text[start:i].split(":", 1)
+                parts.append((name.strip().removeprefix("mut "), " ".join(kind.replace("→", "->").split())))
+            start = i + 1
+    return parts
+
+
+def gate(folder):
+    manifest = tomllib.loads((folder / "horizon-mod.toml").read_text("utf-8"))
+    mod, done = manifest["id"], {}
+    for row in manifest.get("native", {}).get("mixin", []):
+        # 整体替换的没有“原来的代码”可以退回；现在只有投影的 draw 一处，没有投影时它只画原版的方块边框。
+        if row["kind"] == "OVERWRITE":
+            if (mod, row["id"]) != ("litematica", "draw"):
+                raise SystemExit(f"{mod} {row['id']}: 新的整体替换，要检查关掉后会怎样")
+            continue
+        path = folder / row["helper"]
+        wraps = row["kind"] == "WRAP_OPERATION"
+        if done.setdefault(path, wraps) != wraps:
+            raise SystemExit(f"{path}: 同一个函数用在不同种类的混入里")
+        text = path.read_text("utf-8").replace("\r\n", "\n")
+        if "mod_index_on" in text:
+            continue
+        head = re.search(r"^(?:pub(?:\([^)]*\))? )?fn \w+(<[^(]*>)?\(", text, re.M)
+        end, depth = head.end(), 1
+        while depth:
+            depth += (text[end] == "(") - (text[end] == ")")
+            end += 1
+        brace = text.index("{", end)
+        given = parameters(text[head.end():end - 1])
+        answer = " ".join(text[end:brace].split(" where ")[0].replace("->", "", 1).split())
+        if wraps:
+            *passed, (original, kind) = given
+            if "FnOnce" not in kind:
+                raise SystemExit(f"{path}: 最后一个参数不是原函数")
+            back = f"return {original}({', '.join(name for name, _ in passed)});"
+        elif "ControlFlow<" in answer:
+            back = "return ::core::ops::ControlFlow::Continue(());"
+        elif answer in ("", "()"):
+            back = "return;"
+        else:
+            same = [name for name, kind in given if kind == answer]
+            # 有好几个同类型的参数时，原值叫 value 或 result。
+            same = [name for name in same if name in ("value", "result")] or same
+            if len(same) != 1:
+                raise SystemExit(f"{path}: 分不清哪个参数是原值: {given} -> {answer}")
+            back = f"return {same[0]};"
+        check = ("{\n    {\n        static INDEX: ::std::sync::OnceLock<usize> = ::std::sync::OnceLock::new();\n"
+                 "        let index = INDEX.get().copied().or_else(|| {\n"
+                 f"            let found = mod_api::__private::mod_index(\"{mod}\")?;\n"
+                 "            Some(*INDEX.get_or_init(|| found))\n        });\n"
+                 "        if index.is_some_and(|index| !mod_api::__private::mod_index_on(index)) {\n"
+                 f"            {back}\n        }}\n    }}\n")
+        path.write_text(text[:brace] + check + text[brace + 1:].removeprefix("\n"), "utf-8", newline="\n")
+    return len(done)
+
+
 def apply(folder):
     folder = Path(folder)
     if folder.name in PATCHES:
         PATCHES[folder.name](folder / "src")
         print(f"{folder.name}: 已加上我们的改动")
+    gated = gate(folder)
+    if gated:
+        print(f"{folder.name}: {gated} 处混入加上了开关")
 
 
 if __name__ == "__main__":
