@@ -1,13 +1,13 @@
 ﻿# The launcher's mods page for the Rust edition, in a copy of the Debug build with its own data (as launcher-test.ps1):
 # buttons through UI Automation, pictures of its own window only, no mouse or keyboard input.
-#   launcher-mods-test.ps1 -OutDir <dir> -Client <client folder> -Hmods <folder with .hmod files>
-param([Parameter(Mandatory)][string]$OutDir, [Parameter(Mandatory)][string]$Client, [Parameter(Mandatory)][string]$Hmods)
+#   launcher-mods-test.ps1 -OutDir <dir> -Client <client folder> -Hmods <folder with .hmod files> [-Exe <release .exe>]
+param([Parameter(Mandatory)][string]$OutDir, [Parameter(Mandatory)][string]$Client, [Parameter(Mandatory)][string]$Hmods, [string]$Exe)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent; $test = Join-Path $root 'run\launcher-mods-test'; $game = "$test\game"; $list = "$game\horizon-mods.txt"
 $Client = (Resolve-Path $Client).Path
 if (Test-Path $test) { Remove-Item -LiteralPath $test -Recurse -Force }
 New-Item -ItemType Directory -Force $OutDir, "$test\app\PCLTrio", "$test\shared", "$test\local", "$test\temp", "$game\horizon-mods" | Out-Null; $OutDir = (Resolve-Path $OutDir).Path
-robocopy (Join-Path $root 'launcher\Plain Craft Launcher 2\bin\Debug\net10.0-windows') "$test\app" /E /MT:16 /XD PCLTrio RustGame /NFL /NDL /NJH /NJS /NP | Out-Null
+if ($Exe) { Copy-Item -LiteralPath $Exe "$test\app\Plain Craft Launcher 2.exe" } else { robocopy (Join-Path $root 'launcher\Plain Craft Launcher 2\bin\Debug\net10.0-windows') "$test\app" /E /MT:16 /XD PCLTrio RustGame /NFL /NDL /NJH /NJS /NP | Out-Null }
 $utf8 = New-Object Text.UTF8Encoding($false)
 [IO.File]::WriteAllText("$test\shared\config.v1.json", '{"SystemEula": true, "SeVersionNoticeDisabled": true}', $utf8)
 [IO.File]::WriteAllText("$test\app\PCLTrio\config.v1.yml", "UiSymbioGuideCompleted: true`nPclseTelemetryConsentAnswered: true`nUiDockPlacement: 3`n", $utf8)
