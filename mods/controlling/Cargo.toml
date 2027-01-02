@@ -1,0 +1,15 @@
+[package]
+name = "mod-controlling"
+version = "26.3.4"
+license = "MIT"
+edition = "2024"
+
+[dependencies]
+horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
+# Searchables for Horizon (MIT).
+searchables = { package = "controlling_searchables", path = "src/searchables" }
+
+[package.metadata.horizon]
+sdk = "0342a42bd8279d6d5ba4b06ef6f3271b797f5667"
+
+[workspace]
