@@ -259,8 +259,20 @@ def gate(folder):
     return len(done)
 
 
+# 几个模组共用一个日志出口，先注册的那个负责写进游戏的日志。它要是关着，就一直不会接通，所有模组的日志都丢了：
+# 改成真正运行起来、接通了游戏日志的模组才去注册。
+def logger(src):
+    path = src / "logger.rs"
+    if path.exists():
+        swap(path,
+             ("pub fn install() {\n    if log::set_logger(&LOGGER).is_ok() {\n        log::set_max_level(log::LevelFilter::Info);\n    }\n}\n", "pub fn install() {}\n", 1),
+             ("pub fn connect(write: Write) {\n",
+              "pub fn connect(write: Write) {\n    if log::set_logger(&LOGGER).is_ok() {\n        log::set_max_level(log::LevelFilter::Info);\n    }\n", 1))
+
+
 def apply(folder):
     folder = Path(folder)
+    logger(folder / "src")
     if folder.name in PATCHES:
         PATCHES[folder.name](folder / "src")
         print(f"{folder.name}: 已加上我们的改动")
