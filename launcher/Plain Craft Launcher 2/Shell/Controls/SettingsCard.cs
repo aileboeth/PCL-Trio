@@ -33,6 +33,7 @@ public class SettingsCard : GlassSurface
 
     private readonly Grid grid = new();
     private readonly SvgIconControl icon = new() { Width = 20, Height = 20, Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+    private readonly Image picture = new() { Width = 28, Height = 28, Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
     private readonly TextBlock header = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock description = new()
     {
@@ -47,6 +48,17 @@ public class SettingsCard : GlassSurface
     public string Description { get => (string)GetValue(DescriptionProperty); set => SetValue(DescriptionProperty, value); }
     /// <summary>A lucide icon name such as <c>lucide/gauge</c>.</summary>
     public string Icon { get => (string)GetValue(IconProperty); set => SetValue(IconProperty, value); }
+    /// <summary>卡片左边的彩色图片，代替 <see cref="Icon" />。</summary>
+    public ImageSource? Picture
+    {
+        get => picture.Source;
+        set
+        {
+            picture.Source = value;
+            picture.Visibility = value is null ? Visibility.Collapsed : Visibility.Visible;
+            RenderOptions.SetBitmapScalingMode(picture, BitmapScalingMode.HighQuality);
+        }
+    }
     public object? Action { get => GetValue(ActionProperty); set => SetValue(ActionProperty, value); }
     /// <summary>Fixed width for the trailing control; NaN keeps its natural size.</summary>
     public double ActionWidth { get => (double)GetValue(ActionWidthProperty); set => SetValue(ActionWidthProperty, value); }
@@ -104,6 +116,7 @@ public class SettingsCard : GlassSurface
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetColumn(texts, 1);
         grid.Children.Add(icon);
+        grid.Children.Add(picture);
         grid.Children.Add(texts);
         grid.Children.Add(action);
         Child = grid;
@@ -138,7 +151,8 @@ public class SettingsCard : GlassSurface
 
     protected override Size MeasureOverride(Size constraint)
     {
-        var iconWidth = icon.Visibility == Visibility.Collapsed ? 0 : icon.Width + icon.Margin.Left + icon.Margin.Right;
+        var left = picture.Visibility == Visibility.Visible ? (FrameworkElement)picture : icon;
+        var iconWidth = left.Visibility == Visibility.Collapsed ? 0 : left.Width + left.Margin.Left + left.Margin.Right;
         var available = Math.Max(0, constraint.Width - Padding.Left - Padding.Right -
             BorderThickness.Left - BorderThickness.Right - iconWidth);
         var actionWidth = Math.Min(ActionWidth, available);

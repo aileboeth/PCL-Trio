@@ -943,6 +943,17 @@ public partial class FormMain
                 return;
             }
 
+            // Rust 版模组，拖到哪个页面都放进正在使用的 Rust 版
+            if (files.All(file => file.EndsWith(".hmod", StringComparison.OrdinalIgnoreCase)))
+            {
+                ModBase.RunInUi(() =>
+                {
+                    if (PanMainRight.Child is RustModsView view) view.Add(files);
+                    else if (RustModsView.AddFiles(files)) PageChange(PageType.RustMods);
+                });
+                return;
+            }
+
             // 多文件拖拽
             if (filePathList.Count() > 1)
             {
@@ -1398,6 +1409,7 @@ public partial class FormMain
         BedrockLibrary = 19,
         LaunchLogs = 20,
         RustInstance = 21,
+        RustMods = 22,
     }
 
     /// <summary>
@@ -1492,6 +1504,7 @@ public partial class FormMain
             case PageType.HomeContent: return "主页内容与启动日志";
             case PageType.BedrockLibrary: return "基岩版管理";
             case PageType.RustInstance: return "Rust 版设置";
+            case PageType.RustMods: return "Rust 版模组";
             case PageType.InstanceSelect:
             {
                 return Lang.Text("Main.Title.InstanceSelect");
@@ -1836,6 +1849,9 @@ public partial class FormMain
                     break;
                 case PageType.RustInstance:
                     PageChangeAnim(null, new RustInstanceView());
+                    break;
+                case PageType.RustMods:
+                    PageChangeAnim(null, new RustModsView());
                     break;
                 case PageType.HomeContent:
                 {

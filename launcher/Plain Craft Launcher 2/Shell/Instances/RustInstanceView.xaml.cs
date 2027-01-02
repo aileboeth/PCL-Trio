@@ -191,7 +191,7 @@ public partial class RustInstanceView : IRefreshable
 
     private void OpenGameDir(object sender, RoutedEventArgs e) => OpenFolder(RustLaunchSession.Resolve().GameDir);
     private void OpenSaves(object sender, RoutedEventArgs e) => OpenFolder(RustLaunchSession.Resolve().Saves);
-    private void OpenMods(object sender, RoutedEventArgs e) => OpenFolder(RustLaunchSession.Resolve().Mods);
+    private void OpenMods(object sender, RoutedEventArgs e) => ModMain.frmMain.PageChange(FormMain.PageType.RustMods);
     private void OpenLogs(object sender, RoutedEventArgs e) => OpenFolder(RustLaunchSession.Resolve().Logs);
     private void OpenCrashReports(object sender, RoutedEventArgs e) => OpenFolder(RustLaunchSession.Resolve().CrashReports);
 

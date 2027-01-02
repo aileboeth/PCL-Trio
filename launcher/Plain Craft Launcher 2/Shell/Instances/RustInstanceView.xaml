@@ -8,7 +8,7 @@
             <WrapPanel Margin="0,0,0,12">
                 <Button Style="{StaticResource SyButton}" Margin="0,0,8,8" Click="OpenGameDir" Content="游戏文件夹" />
                 <Button Style="{StaticResource SyButton}" Margin="0,0,8,8" Click="OpenSaves" Content="存档" />
-                <Button Style="{StaticResource SyButton}" Margin="0,0,8,8" Click="OpenMods" Content="Mod" />
+                <Button x:Name="ButtonMods" Style="{StaticResource SyAccentButton}" Margin="0,0,8,8" Click="OpenMods" Content="模组" />
                 <Button Style="{StaticResource SyButton}" Margin="0,0,8,8" Click="OpenLogs" Content="日志" />
                 <Button Style="{StaticResource SyButton}" Margin="0,0,8,8" Click="OpenCrashReports" Content="崩溃报告" />
             </WrapPanel>

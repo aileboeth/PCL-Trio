@@ -1,0 +1,21 @@
+<local:WorkspacePage x:Class="PCL.RustModsView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:PCL"
+    PanScroll="{Binding ElementName=Scroll}">
+    <ScrollViewer x:Name="Scroll" Style="{StaticResource SyScrollViewer}" local:ScrollInput.Enabled="True"
+                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Style="{StaticResource SySettingsPage}">
+            <WrapPanel Margin="0,0,0,8">
+                <Button x:Name="ButtonAdd" Style="{StaticResource SyAccentButton}" Margin="0,0,8,8" Click="ChooseFiles" Content="添加模组" />
+                <Button Style="{StaticResource SyButton}" Margin="0,0,8,8" Click="OpenFolder" Content="打开文件夹" />
+            </WrapPanel>
+            <TextBlock x:Name="TextNote" TextWrapping="Wrap" Margin="1,0,0,12" Foreground="{DynamicResource SyTextSecondary}" />
+
+            <TextBlock Style="{StaticResource SySectionHeader}" Margin="1,0,0,8" Text="自己添加的" />
+            <StackPanel x:Name="PanAdded" />
+
+            <TextBlock x:Name="HeaderBuiltIn" Style="{StaticResource SySectionHeader}" Margin="1,16,0,8" Text="编在客户端里的" />
+            <StackPanel x:Name="PanBuiltIn" />
+        </StackPanel>
+    </ScrollViewer>
+</local:WorkspacePage>

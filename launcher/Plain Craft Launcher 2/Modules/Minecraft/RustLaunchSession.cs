@@ -316,7 +316,7 @@ internal static class RustLaunchSession
                 return;
             }
             var installation = Resolve();
-            BringSettings(installation.GameDir, Settings.Version);
+            BringSettings(installation, Settings.Version);
             EnableNewMods(installation.GameDir);
             Run(installation, Settings, source);
         }, "Rust Launch");
@@ -351,16 +351,20 @@ internal static class RustLaunchSession
     }
 
     /// <summary>新版本第一次启动时，带上已有版本的按键、画面设置和服务器列表。世界和模组不带：它们只适合自己的版本。</summary>
-    internal static void BringSettings(string gameDir, string id)
+    internal static void BringSettings(RustInstallation installation, string id)
     {
+        var gameDir = installation.GameDir;
         try
         {
             if (File.Exists(Path.Combine(gameDir, "options.txt"))) return;
             // 新版本能读旧版本的设置，反过来不一定，所以只从更旧的里面选最新的。
-            var from = RustCatalog.Versions.SkipWhile(version => version.Id != id).Skip(1)
-                .Select(version => Resolve(Switch(Settings, version.Id), Basics.ExecutableDirectory).GameDir)
-                .FirstOrDefault(folder => File.Exists(Path.Combine(folder, "options.txt")));
-            if (from is null) return;
+            var played = RustCatalog.Versions.SkipWhile(version => version.Id != id).Skip(1)
+                .Select(version => Resolve(Switch(Settings, version.Id), Basics.ExecutableDirectory))
+                .Where(old => File.Exists(Path.Combine(old.GameDir, "options.txt"))).ToList();
+            if (played.FirstOrDefault(old => RustMods.BuiltIn(old.Client, old.GameDir).Count > 0) is { } chosen)
+                RustMods.BringSwitches(chosen.GameDir, installation.Client, gameDir);
+            else RustMods.SetFirstChoice(installation.Client, gameDir);
+            if (played.FirstOrDefault()?.GameDir is not { } from) return;
             Directory.CreateDirectory(gameDir);
             // options.txt 最后复制：有它就表示已经带过了。
             foreach (var name in new[] { "horizon-graphics.txt", "servers.dat", "options.txt" })
